@@ -3,7 +3,7 @@
  * Plugin Name: Mr. Tee Editor – Live Product Customizer
  * Plugin URI:  https://github.com/rimkadiop/mr_tee_editor
  * Description: Multi-view live product customizer for WooCommerce with real-time SVG preview, OpenType-SVG color fonts, AI image generation fields, visual print-zone placement, and 300 DPI + NBDesigner print-ready export.
- * Version:     2.7.1
+ * Version:     2.7.4
  * Author:      Rimka Diop
  * Text Domain: mr-tee-editor
  * Domain Path: /languages
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin Constants
-define( 'MR_TEE_EDITOR_VERSION', '2.7.1' );
+define( 'MR_TEE_EDITOR_VERSION', '2.7.4' );
 define( 'MR_TEE_EDITOR_FILE', __FILE__ );
 define( 'MR_TEE_EDITOR_DIR', plugin_dir_path( __FILE__ ) );
 
@@ -49,6 +49,18 @@ add_action(
 		if ( class_exists( '\Automattic\WooCommerce\Utilities\FeaturesUtil' ) ) {
 			\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
 			\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'cart_checkout_blocks', __FILE__, true );
+		}
+	}
+);
+
+// Unschedule all plugin WP-Cron events cleanly on deactivation
+register_deactivation_hook(
+	__FILE__,
+	function () {
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( 'mr_tee_ai_cleanup_cron' );
+			wp_clear_scheduled_hook( 'mr_tee_uploads_cleanup_cron' );
+			wp_clear_scheduled_hook( 'mr_tee_build_svg_font_packages' );
 		}
 	}
 );

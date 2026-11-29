@@ -87,6 +87,7 @@ final class Plugin {
 		ProductPageRenderer::init();
 		CartIntegration::init();
 		\MrTeeEditor\Registry\FontRegistry::register_hooks();
+		\MrTeeEditor\Export\PrintAssetGenerator::register_hooks();
 		\MrTeeEditor\AI\AiMediaStore::register_hooks();
 		\MrTeeEditor\AI\AiAjaxController::register_hooks();
 
@@ -1473,14 +1474,15 @@ final class Plugin {
 			'mr-tee-admin-js',
 			'mrTeeAdminData',
 			array(
-				'productId' => $post->ID,
-				'config'    => $admin_config,
-				'fonts'     => $admin_fonts,
-				'svgFonts'  => $preloaded_svg_fonts,
-				'ai'        => \MrTeeEditor\Registry\AiRegistry::get_admin_payload(),
-				'ajaxUrl'   => admin_url( 'admin-ajax.php', $proto ),
-				'nonce'     => wp_create_nonce( 'mr_tee_admin_nonce' ),
-				'pluginUrl' => MR_TEE_EDITOR_URL,
+				'productId'   => $post->ID,
+				'config'      => $admin_config,
+				'fonts'       => $admin_fonts,
+				'svgFonts'    => $preloaded_svg_fonts,
+				'ai'          => \MrTeeEditor\Registry\AiRegistry::get_admin_payload(),
+				'canManageAi' => current_user_can( 'manage_woocommerce' ) || current_user_can( 'manage_options' ),
+				'ajaxUrl'     => admin_url( 'admin-ajax.php', $proto ),
+				'nonce'       => wp_create_nonce( 'mr_tee_admin_nonce' ),
+				'pluginUrl'   => MR_TEE_EDITOR_URL,
 			)
 		);
 	}

@@ -9,9 +9,9 @@
  * @package MrTeeEditor\Assets
  */
 
-import { SceneGraphEngine } from './modules/scene-graph-engine.js?v=2.7.1';
-import { SvgRenderer } from './modules/svg-renderer.js?v=2.7.1';
-import { PrintExporter } from './modules/print-exporter.js?v=2.7.1';
+import { SceneGraphEngine } from './modules/scene-graph-engine.js?v=2.7.4';
+import { SvgRenderer } from './modules/svg-renderer.js?v=2.7.4';
+import { PrintExporter } from './modules/print-exporter.js?v=2.7.4';
 
 class MrTeeAdminOrderExporter {
 	constructor() {
@@ -394,12 +394,16 @@ class MrTeeAdminOrderExporter {
 	 * @param {Map<string, string>} refSideMap Reference ID -> side_id lookup map.
 	 * @return {boolean}
 	 */
-	sideHasVisibleLayer(layers, sideId, refSideMap) {
+	sideHasVisibleLayer(layers, sideId, refSideMap, refViewId = '') {
 		const target = String(sideId || 'front');
 		const inspect = (nodes, inheritedSide = null) => {
 			if (!Array.isArray(nodes)) return false;
 			for (const node of nodes) {
 				if (!node || node.hide) continue;
+				if (refViewId && node.placements && typeof node.placements === 'object' && node.placements[refViewId]) {
+					const vp = node.placements[refViewId];
+					if (vp.hidden === true || vp.visible === false) continue;
+				}
 				const nodeSide = node.side_id || node.sideId || (node.reference && refSideMap && refSideMap.get(node.reference)) || inheritedSide;
 				if (node.type === 'GROUP' || node.type === 'MASK') {
 					if (nodeSide && String(nodeSide) !== target) {
@@ -506,6 +510,10 @@ class MrTeeAdminOrderExporter {
 			if (!hasGlyphs || isPartial || (usesRasterBitmaps && !hasFullMap)) {
 				delete window.mrTeeSvgFonts[checkId];
 				if (matchedId) delete window.mrTeeSvgFonts[matchedId];
+				if (window.mrTeeOrderExportData && window.mrTeeOrderExportData.svgFonts) {
+					delete window.mrTeeOrderExportData.svgFonts[checkId];
+					if (matchedId) delete window.mrTeeOrderExportData.svgFonts[matchedId];
+				}
 				await SvgRenderer.ensureSvgFontLoaded(matchedId || checkId, matchedDef, { prewarmGlyphs: false, isExport: true });
 			}
 		}
@@ -596,7 +604,14 @@ class MrTeeAdminOrderExporter {
 				: (Array.isArray(config.preview_views) ? config.preview_views : []);
 
 			const activeSides = printSides.length > 1
-				? printSides.filter((s, idx) => idx === 0 || this.sideHasVisibleLayer(layers, (s && s.id) || 'front', refSideMap))
+				? printSides.filter((s, idx) => {
+					if (idx === 0) return true;
+					const sid = (s && s.id) || 'front';
+					const sViews = previewViews.filter((v) => v && (v.side_id || 'front') === sid);
+					const sRefView = sViews.find((v) => v.view_role === 'full') || sViews[0] || null;
+					const sRefViewId = (sRefView && sRefView.id) ? String(sRefView.id) : '';
+					return this.sideHasVisibleLayer(layers, sid, refSideMap, sRefViewId);
+				})
 				: [printSides[0]];
 			const sidesToExport = activeSides.length > 0 ? activeSides : [printSides[0]];
 			const isMultiSide = sidesToExport.length > 1;

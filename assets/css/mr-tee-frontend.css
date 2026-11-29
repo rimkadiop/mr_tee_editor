@@ -2002,6 +2002,8 @@ body.has-mr-tee-editor {
 }
 
 /* Subtle live mockup shimmer while generating an AI design */
+.mr-tee-slide-stage.is-ai-generating::after,
+.mr-tee-live-stage-overlay.is-ai-generating::after,
 .mr-tee-gallery-stage.is-ai-generating::after,
 .mr-tee-ded-slide-inner.is-ai-generating::after {
 	content: "";
@@ -2056,5 +2058,22 @@ body.has-mr-tee-editor {
 		height: 36px;
 	}
 }
+
+.mr-tee-focus-pulse {
+	animation: mrTeeFocusPulse 0.9s ease-out 1;
+}
+
+@keyframes mrTeeFocusPulse {
+	0% {
+		box-shadow: 0 0 0 0 rgba(109, 40, 217, 0.55);
+	}
+	70% {
+		box-shadow: 0 0 0 10px rgba(109, 40, 217, 0);
+	}
+	100% {
+		box-shadow: 0 0 0 0 rgba(109, 40, 217, 0);
+	}
+}
+
 
 

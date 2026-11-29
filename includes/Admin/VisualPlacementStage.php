@@ -749,7 +749,9 @@ class VisualPlacementStage {
 							$ai_ref_images     = ( ! empty( $line['ai_reference_images'] ) && is_array( $line['ai_reference_images'] ) ) ? array_values( $line['ai_reference_images'] ) : array();
 							$ai_size_mode      = ( isset( $line['ai_size_mode'] ) && 'match_reference' === $line['ai_size_mode'] ) ? 'match_reference' : 'auto_box';
 							$ai_remove_bg      = ! empty( $line['ai_remove_bg'] );
+							$ai_upscale        = ! empty( $line['ai_upscale'] );
 							$ai_button_label   = ! empty( $line['ai_button_label'] ) ? (string) $line['ai_button_label'] : __( 'Générer', 'mr-tee-editor' );
+							$can_manage_ai     = current_user_can( 'manage_woocommerce' ) || current_user_can( 'manage_options' );
 
 							$field_uid           = ! empty( $line['id'] ) ? $line['id'] : 'line_' . ( $idx + 1 );
 							$field_ref_id        = ! empty( $line['ref_id'] ) ? $line['ref_id'] : ( 'id-ref-' . ( $is_ai_image ? 'ai-image' : ( $is_image ? 'image' : 'text' ) ) . '-line-' . ( $idx + 1 ) );
@@ -921,9 +923,11 @@ class VisualPlacementStage {
 														</option>
 													<?php endforeach; ?>
 												</select>
-												<button type="button" class="button button-small mr-tee-btn-open-ai-manager-tab" title="<?php esc_attr_e( 'Gérer la clé API et les modèles IA', 'mr-tee-editor' ); ?>">
-													✨ <?php esc_html_e( 'Gérer', 'mr-tee-editor' ); ?>
-												</button>
+												<?php if ( $can_manage_ai ) : ?>
+													<button type="button" class="button button-small mr-tee-btn-open-ai-manager-tab" title="<?php esc_attr_e( 'Gérer la clé API et les modèles IA', 'mr-tee-editor' ); ?>">
+														✨ <?php esc_html_e( 'Gérer', 'mr-tee-editor' ); ?>
+													</button>
+												<?php endif; ?>
 											</div>
 											<?php if ( ! $ai_has_api_key ) : ?>
 												<p class="description mr-tee-ai-key-warn">
@@ -958,6 +962,7 @@ class VisualPlacementStage {
 												<div class="mr-tee-ai-refs-strip" data-field-index="<?php echo esc_attr( $idx ); ?>">
 													<?php
 													$ref_num_offset = ( $ai_use_def_as_ref && '' !== $def_img_url ) ? 1 : 0;
+													$ref_count      = count( $ai_ref_images );
 													foreach ( $ai_ref_images as $r_idx => $r_item ) :
 														$r_url = ! empty( $r_item['url'] ) ? SceneGraphSchema::normalize_url_scheme( (string) $r_item['url'] ) : '';
 														if ( '' === $r_url ) {
@@ -967,15 +972,21 @@ class VisualPlacementStage {
 														<div class="mr-tee-ai-ref-thumb" data-ref-index="<?php echo esc_attr( $r_idx ); ?>">
 															<img src="<?php echo esc_url( $r_url ); ?>" alt="" loading="lazy" decoding="async" />
 															<span class="mr-tee-ai-ref-badge">#<?php echo esc_html( $ref_num_offset + $r_idx + 1 ); ?></span>
+															<?php if ( $ref_count > 1 ) : ?>
+																<span class="mr-tee-ai-ref-order">
+																	<button type="button" class="mr-tee-ai-ref-move" data-dir="-1" data-field-index="<?php echo esc_attr( $idx ); ?>" data-ref-index="<?php echo esc_attr( $r_idx ); ?>" <?php disabled( 0 === $r_idx ); ?> title="<?php esc_attr_e( 'Déplacer avant', 'mr-tee-editor' ); ?>" aria-label="<?php esc_attr_e( 'Déplacer avant', 'mr-tee-editor' ); ?>">◀</button>
+																	<button type="button" class="mr-tee-ai-ref-move" data-dir="1" data-field-index="<?php echo esc_attr( $idx ); ?>" data-ref-index="<?php echo esc_attr( $r_idx ); ?>" <?php disabled( $ref_count - 1 === $r_idx ); ?> title="<?php esc_attr_e( 'Déplacer après', 'mr-tee-editor' ); ?>" aria-label="<?php esc_attr_e( 'Déplacer après', 'mr-tee-editor' ); ?>">▶</button>
+																</span>
+															<?php endif; ?>
 															<button type="button" class="mr-tee-ai-ref-remove" data-field-index="<?php echo esc_attr( $idx ); ?>" data-ref-index="<?php echo esc_attr( $r_idx ); ?>" aria-label="<?php esc_attr_e( 'Retirer cette référence', 'mr-tee-editor' ); ?>">&times;</button>
 														</div>
 													<?php endforeach; ?>
 												</div>
 												<div class="mr-tee-ai-refs-actions">
-													<button type="button" class="button button-small mr-tee-btn-add-ai-ref" data-field-index="<?php echo esc_attr( $idx ); ?>">
+													<button type="button" class="button button-small mr-tee-btn-add-ai-ref" data-field-index="<?php echo esc_attr( $idx ); ?>" <?php disabled( $ref_count >= 6 ); ?>>
 														<span aria-hidden="true">📁</span> <?php esc_html_e( '+ Référence IA', 'mr-tee-editor' ); ?>
 													</button>
-													<span class="description"><?php esc_html_e( 'Cachée au client.', 'mr-tee-editor' ); ?></span>
+													<span class="description mr-tee-ai-refs-count"><?php echo esc_html( sprintf( __( '%d/6 · Cachée au client.', 'mr-tee-editor' ), $ref_count ) ); ?></span>
 												</div>
 											</div>
 										</td>
@@ -1025,6 +1036,19 @@ class VisualPlacementStage {
 													/>
 													<?php esc_html_e( 'Détourer automatiquement le fond (PNG transparent)', 'mr-tee-editor' ); ?>
 												</label>
+												<label class="mr-tee-inline-check">
+													<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_upscale]" value="0" />
+													<input
+														type="checkbox"
+														name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_upscale]"
+														value="1"
+														class="mr-tee-field-ai-upscale"
+														data-field-index="<?php echo esc_attr( $idx ); ?>"
+														<?php checked( $ai_upscale ); ?>
+													/>
+													<?php esc_html_e( 'Améliorer la netteté HD ×2 (SwinIR — recommandé pour 300 DPI)', 'mr-tee-editor' ); ?>
+												</label>
+												<div class="mr-tee-ai-dpi-hint" data-field-index="<?php echo esc_attr( $idx ); ?>"></div>
 											</div>
 										</td>
 									</tr>
@@ -1047,6 +1071,12 @@ class VisualPlacementStage {
 												</label>
 												<button type="button" class="button button-secondary button-small mr-tee-btn-ai-admin-test" data-field-index="<?php echo esc_attr( $idx ); ?>">
 													<span aria-hidden="true">✨</span> <?php esc_html_e( 'Tester la génération', 'mr-tee-editor' ); ?>
+												</button>
+												<button type="button" class="button button-primary button-small mr-tee-btn-ai-apply-test" data-field-index="<?php echo esc_attr( $idx ); ?>" style="display:none;">
+													✓ <?php esc_html_e( 'Utiliser comme aperçu par défaut', 'mr-tee-editor' ); ?>
+												</button>
+												<button type="button" class="button button-small mr-tee-btn-ai-clear-test" data-field-index="<?php echo esc_attr( $idx ); ?>" style="display:none;" title="<?php esc_attr_e( 'Revenir à l\'aperçu par défaut dans la zone', 'mr-tee-editor' ); ?>">
+													↺
 												</button>
 												<span class="mr-tee-ai-admin-test-status" aria-live="polite"></span>
 											</div>

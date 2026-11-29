@@ -255,15 +255,16 @@ class OpenTypeSvgParser {
 		}
 		$last_adv = ! empty( $advance_widths ) ? end( $advance_widths ) : (int) ( $units_per_em * 0.5 );
 
-		// 4. Parse 'cmap' table for Unicode to GID mapping
+		// 4. Parse 'cmap' table for Unicode to GID mapping (merge Format 4 BMP + Format 12 full Unicode)
 		$char_to_gid = array();
 		if ( isset( $tables['cmap'] ) && $tables['cmap']['offset'] + 4 <= $data_len ) {
-			$cmap_off      = $tables['cmap']['offset'];
-			$num_sub       = unpack( 'n', substr( $data, $cmap_off + 2, 2 ) )[1];
-			$sub_off       = null;
-			$best_priority = -1;
+			$cmap_off     = $tables['cmap']['offset'];
+			$num_sub      = unpack( 'n', substr( $data, $cmap_off + 2, 2 ) )[1];
+			$best_fmt4    = null;
+			$best_fmt4_p  = -1;
+			$best_fmt12   = null;
+			$best_fmt12_p = -1;
 
-			// Prefer Format 4 subtable (platform 3 encoding 1 or platform 0 encoding 3) instead of breaking early on Format 12.
 			for ( $i = 0; $i < $num_sub; $i++ ) {
 				$rec_pos = $cmap_off + 4 + $i * 8;
 				if ( $rec_pos + 8 > $data_len ) {
@@ -275,40 +276,50 @@ class OpenTypeSvgParser {
 					continue;
 				}
 				$cand_fmt = unpack( 'n', substr( $data, $cand, 2 ) )[1];
-				$priority = -1;
 
 				if ( 4 === $cand_fmt ) {
+					$priority = 70;
 					if ( 3 === $rec['plat'] && 1 === $rec['enc'] ) {
 						$priority = 100;
 					} elseif ( 0 === $rec['plat'] && 3 === $rec['enc'] ) {
 						$priority = 90;
 					} elseif ( 0 === $rec['plat'] ) {
 						$priority = 80;
-					} else {
-						$priority = 70;
+					}
+					if ( $priority > $best_fmt4_p ) {
+						$best_fmt4_p = $priority;
+						$best_fmt4   = $cand;
 					}
 				} elseif ( 12 === $cand_fmt ) {
+					$priority = 30;
 					if ( 3 === $rec['plat'] && 10 === $rec['enc'] ) {
 						$priority = 50;
 					} elseif ( 0 === $rec['plat'] ) {
 						$priority = 40;
-					} else {
-						$priority = 30;
+					}
+					if ( $priority > $best_fmt12_p ) {
+						$best_fmt12_p = $priority;
+						$best_fmt12   = $cand;
 					}
 				}
+			}
 
-				if ( $priority > $best_priority ) {
-					$best_priority = $priority;
-					$sub_off       = $cand;
+			$subtables_to_parse = array();
+			if ( null !== $best_fmt4 ) {
+				$subtables_to_parse[] = $best_fmt4;
+			}
+			if ( null !== $best_fmt12 ) {
+				$subtables_to_parse[] = $best_fmt12;
+			}
+			if ( empty( $subtables_to_parse ) && $num_sub > 0 && $cmap_off + 12 <= $data_len ) {
+				$rec                  = unpack( 'nplat/nenc/Noffset', substr( $data, $cmap_off + 4, 8 ) );
+				$subtables_to_parse[] = $cmap_off + $rec['offset'];
+			}
+
+			foreach ( $subtables_to_parse as $sub_off ) {
+				if ( $sub_off + 2 > $data_len ) {
+					continue;
 				}
-			}
-
-			if ( null === $sub_off && $num_sub > 0 && $cmap_off + 12 <= $data_len ) {
-				$rec     = unpack( 'nplat/nenc/Noffset', substr( $data, $cmap_off + 4, 8 ) );
-				$sub_off = $cmap_off + $rec['offset'];
-			}
-
-			if ( null !== $sub_off && $sub_off + 2 <= $data_len ) {
 				$fmt = unpack( 'n', substr( $data, $sub_off, 2 ) )[1];
 				if ( 4 === $fmt && $sub_off + 14 <= $data_len ) {
 					$seg_count_x2 = unpack( 'n', substr( $data, $sub_off + 6, 2 ) )[1];
@@ -360,10 +371,10 @@ class OpenTypeSvgParser {
 						if ( $g_pos + 12 > $data_len ) {
 							break;
 						}
-						$grp        = unpack( 'Nstart/Nend/Ngid', substr( $data, $g_pos, 12 ) );
-						$start_cp   = $grp['start'];
-						$end_cp     = $grp['end'];
-						$start_gid  = $grp['gid'];
+						$grp       = unpack( 'Nstart/Nend/Ngid', substr( $data, $g_pos, 12 ) );
+						$start_cp  = $grp['start'];
+						$end_cp    = $grp['end'];
+						$start_gid = $grp['gid'];
 						if ( $end_cp < $start_cp || ( $end_cp - $start_cp ) > 65535 ) {
 							continue;
 						}
@@ -371,7 +382,7 @@ class OpenTypeSvgParser {
 							$gid = $start_gid + ( $cp - $start_cp );
 							if ( 0 !== $gid ) {
 								$utf8_char = self::codepoint_to_utf8( $cp );
-								if ( '' !== $utf8_char ) {
+								if ( '' !== $utf8_char && ! isset( $char_to_gid[ $utf8_char ] ) ) {
 									$char_to_gid[ $utf8_char ] = $gid;
 								}
 							}
@@ -428,24 +439,28 @@ class OpenTypeSvgParser {
 						continue;
 					}
 
-					// Extract shared <defs> if present in the already-sanitized SVG document.
-					if ( preg_match( '/<defs[^>]*>(.*?)<\/defs>/is', $raw, $defs_m ) ) {
-						$defs_inner = trim( $defs_m[1] );
-						if ( '' !== $defs_inner ) {
-							$font_svg_defs .= $defs_inner . "\n";
+					// Extract ALL shared <defs> blocks if present in the already-sanitized SVG document.
+					if ( preg_match_all( '/<defs\b[^>]*>(.*?)<\/defs>/is', $raw, $defs_matches ) ) {
+						foreach ( $defs_matches[1] as $defs_inner ) {
+							$defs_inner = trim( (string) $defs_inner );
+							if ( '' !== $defs_inner ) {
+								$font_svg_defs .= $defs_inner . "\n";
+							}
 						}
 					}
 
 					$single_inner = null;
 					for ( $g = $start_gid; $g <= $end_gid; $g++ ) {
-						// Look for targeted glyph element if multi-glyph document.
-						if ( $start_gid !== $end_gid && preg_match( '/(<(?:g|path|text|symbol)[^>]*id=[\'"]glyph' . $g . '[\'"].*?<\/(?:g|path|text|symbol)>|<(?:g|path|text|symbol)[^>]*id=[\'"]glyph' . $g . '[\'"][^\/>]*\/>)/is', $raw, $gm ) ) {
-							$gid_to_svg[ $g ] = trim( $gm[1] );
+						// Look for targeted glyph element if multi-glyph document using balanced-tag extraction.
+						$extracted = ( $start_gid !== $end_gid ) ? self::extract_svg_element_by_id( $raw, 'glyph' . $g ) : '';
+						if ( '' !== $extracted ) {
+							$gid_to_svg[ $g ] = $extracted;
 						} else {
-							// Single glyph document or root svg wrapper (already sanitized above).
+							// Single glyph document or root svg wrapper (already sanitized above; strip extracted <defs>).
 							if ( null === $single_inner ) {
 								$inner        = (string) preg_replace( '/^<svg[^>]*>/i', '', $raw );
 								$inner        = (string) preg_replace( '/<\/svg>$/i', '', $inner );
+								$inner        = (string) preg_replace( '/<defs\b[^>]*>.*?<\/defs>/is', '', $inner );
 								$single_inner = trim( $inner );
 							}
 							$gid_to_svg[ $g ] = $single_inner;
@@ -482,5 +497,53 @@ class OpenTypeSvgParser {
 			'defs'       => trim( $font_svg_defs ),
 			'glyphs'     => $glyphs,
 		);
+	}
+
+	/**
+	 * Extract a single SVG element with a matching `id="..."` attribute using balanced tag depth tracking
+	 * so nested `<g>` (or `<symbol>`) children inside multi-glyph SVG documents are never truncated.
+	 *
+	 * @param string $svg       Sanitized SVG document markup.
+	 * @param string $target_id Exact element ID (e.g. `glyph42`).
+	 * @return string Extracted element markup or empty string if not found.
+	 */
+	private static function extract_svg_element_by_id( $svg, $target_id ) {
+		$pattern = '/<(g|path|text|symbol)\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*\bid\s*=\s*([\'"])' . preg_quote( $target_id, '/' ) . '\2(?:[^>"\']|"[^"]*"|\'[^\']*\')*(\/?)>/is';
+		if ( ! preg_match( $pattern, $svg, $m, PREG_OFFSET_CAPTURE ) ) {
+			return '';
+		}
+
+		$open_tag  = $m[0][0];
+		$start_pos = (int) $m[0][1];
+		$tag_name  = strtolower( $m[1][0] );
+		$is_self   = ( '/' === $m[3][0] );
+
+		if ( $is_self ) {
+			return trim( $open_tag );
+		}
+
+		$depth  = 1;
+		$cursor = $start_pos + strlen( $open_tag );
+		$tag_re = '/<(\/?)' . preg_quote( $tag_name, '/' ) . '\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*(\/?)>/is';
+
+		while ( $depth > 0 && preg_match( $tag_re, $svg, $tm, PREG_OFFSET_CAPTURE, $cursor ) ) {
+			$matched_str = $tm[0][0];
+			$matched_pos = (int) $tm[0][1];
+			$is_closing  = ( '/' === $tm[1][0] );
+			$is_sc       = ( '/' === $tm[2][0] );
+
+			if ( $is_closing ) {
+				$depth--;
+			} elseif ( ! $is_sc ) {
+				$depth++;
+			}
+
+			$cursor = $matched_pos + strlen( $matched_str );
+			if ( 0 === $depth ) {
+				return trim( substr( $svg, $start_pos, $cursor - $start_pos ) );
+			}
+		}
+
+		return '';
 	}
 }

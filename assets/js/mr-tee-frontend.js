@@ -8,11 +8,11 @@
  * @package MrTeeEditor\Assets
  */
 
-import { StateStore } from './modules/state-store.js?v=2.7.1';
-import { SceneGraphEngine } from './modules/scene-graph-engine.js?v=2.7.1';
-import { SvgRenderer } from './modules/svg-renderer.js?v=2.7.1';
-import { GalleryStage } from './modules/gallery-stage.js?v=2.7.1';
-import { FormController } from './modules/form-controller.js?v=2.7.1';
+import { StateStore } from './modules/state-store.js?v=2.7.4';
+import { SceneGraphEngine } from './modules/scene-graph-engine.js?v=2.7.4';
+import { SvgRenderer } from './modules/svg-renderer.js?v=2.7.4';
+import { GalleryStage } from './modules/gallery-stage.js?v=2.7.4';
+import { FormController } from './modules/form-controller.js?v=2.7.4';
 
 window.mrTeeSvgRenderer = SvgRenderer;
 window.mrTeeSceneGraphEngine = SceneGraphEngine;
@@ -54,7 +54,7 @@ class MrTeeFrontendApp {
 			return this._printExporterClass;
 		}
 		if (!this._printExporterPromise) {
-			this._printExporterPromise = import('./modules/print-exporter.js?v=2.7.1')
+			this._printExporterPromise = import('./modules/print-exporter.js?v=2.7.4')
 				.then((mod) => {
 					this._printExporterClass = mod.PrintExporter;
 					window.mrTeePrintExporter = mod.PrintExporter;

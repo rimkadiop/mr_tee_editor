@@ -545,16 +545,24 @@ export class SvgRenderer {
 		const rotateAngle = parseFloat(effRotate) || 0;
 		const transformAttr = (rotateAngle !== 0) ? `transform="rotate(${rotateAngle.toFixed(2)}, ${x.toFixed(4)}, ${y.toFixed(4)})"` : '';
 		const invScale = (1 / TEXT_UNIT_MULT).toFixed(4);
+		const rawAnchor = node.textAnchor || 'middle';
+		const svgAnchor = rawAnchor === 'left' ? 'start' : (rawAnchor === 'right' ? 'end' : rawAnchor);
+		let textX = x;
+		if (svgAnchor === 'start') {
+			textX = boxL + (boxW * 0.025);
+		} else if (svgAnchor === 'end') {
+			textX = boxL + (boxW * 0.975);
+		}
 
 		return `
 		<g class="mrtee-ttf-text" ${transformAttr} ${filterAttr}>
-			<g transform="translate(${x.toFixed(4)}, ${y.toFixed(4)}) scale(${invScale})">
+			<g transform="translate(${textX.toFixed(4)}, ${y.toFixed(4)}) scale(${invScale})">
 				<text
 					x="0"
 					y="0"
 					font-family="${safeFontFamily}"
 					font-size="${scaledFontSize.toFixed(3)}"
-					text-anchor="${node.textAnchor || 'middle'}"
+					text-anchor="${svgAnchor}"
 					dominant-baseline="central"
 					text-rendering="geometricPrecision"
 					letter-spacing="${letterSpacing}"
@@ -1702,12 +1710,20 @@ export class SvgRenderer {
 			return fontData;
 		};
 
+		const needsFullMap = Boolean(allowFullPrint && options.isExport === true);
 		const directCached = window.mrTeeSvgFonts[cleanKey] || window.mrTeeSvgFonts[fontId] || this.getSvgFontData(fontId);
 		if (directCached && !directCached.partial) {
 			const prepared = this.prepareFontData(directCached, cleanKey);
-			window.mrTeeSvgFonts[cleanKey] = prepared;
-			window.mrTeeSvgFonts[fontId] = prepared;
-			return applyWarmup(prepared);
+			const cachedUsesRaster = Boolean(
+				(prepared._previewUrls && prepared._previewUrls.length > 0)
+				|| (prepared.stats && prepared.stats.images > 0)
+			);
+			const cachedHasFullMap = Boolean(prepared.fullMap && Object.keys(prepared.fullMap).length > 0);
+			if (!needsFullMap || !cachedUsesRaster || cachedHasFullMap) {
+				window.mrTeeSvgFonts[cleanKey] = prepared;
+				window.mrTeeSvgFonts[fontId] = prepared;
+				return applyWarmup(prepared);
+			}
 		}
 
 		// Keep partial bootstrap font available immediately while full manifest upgrade runs
@@ -1775,6 +1791,10 @@ export class SvgRenderer {
 			if (window.mrTeeProductData && window.mrTeeProductData.svgFonts) {
 				if (window.mrTeeProductData.svgFonts[cleanKey]) window.mrTeeProductData.svgFonts[cleanKey] = target;
 				if (window.mrTeeProductData.svgFonts[fontId]) window.mrTeeProductData.svgFonts[fontId] = target;
+			}
+			if (window.mrTeeOrderExportData && window.mrTeeOrderExportData.svgFonts) {
+				window.mrTeeOrderExportData.svgFonts[cleanKey] = target;
+				if (fontId && fontId !== cleanKey) window.mrTeeOrderExportData.svgFonts[fontId] = target;
 			}
 			return target;
 		};

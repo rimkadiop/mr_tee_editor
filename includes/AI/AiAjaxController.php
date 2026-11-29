@@ -45,14 +45,126 @@ class AiAjaxController {
 	}
 
 	/**
-	 * Verify admin capability & nonce for AI Manager and Studio test endpoints.
+	 * Verify Shop Manager capability & nonce for global AI Manager settings/model mutations.
 	 */
-	private static function verify_admin_request() {
+	private static function verify_ai_manager_request() {
 		if ( false === check_ajax_referer( 'mr_tee_admin_nonce', 'nonce', false ) ) {
 			wp_send_json_error( array( 'message' => __( 'Session administrateur expirée. Rechargez la page.', 'mr-tee-editor' ) ), 403 );
 		}
-		if ( ! current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'edit_products' ) ) {
-			wp_send_json_error( array( 'message' => __( 'Permissions insuffisantes.', 'mr-tee-editor' ) ), 403 );
+		if ( ! current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permissions insuffisantes (gestionnaire boutique requis).', 'mr-tee-editor' ) ), 403 );
+		}
+	}
+
+	/**
+	 * Verify product-editing capability & nonce for Product Studio live AI test endpoint.
+	 *
+	 * @param int $product_id Optional WooCommerce product post ID.
+	 */
+	private static function verify_product_test_request( $product_id = 0 ) {
+		if ( false === check_ajax_referer( 'mr_tee_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Session administrateur expirée. Rechargez la page.', 'mr-tee-editor' ) ), 403 );
+		}
+		$can_edit = current_user_can( 'manage_woocommerce' )
+			|| ( $product_id > 0 ? current_user_can( 'edit_product', $product_id ) : current_user_can( 'edit_products' ) );
+		if ( ! $can_edit ) {
+			wp_send_json_error( array( 'message' => __( 'Permissions insuffisantes pour tester ce produit.', 'mr-tee-editor' ) ), 403 );
+		}
+	}
+
+	/**
+	 * Resolve client IP safely for rate-limiting (prefers validated Cloudflare header when present, else REMOTE_ADDR).
+	 *
+	 * @return string
+	 */
+	private static function get_client_ip() {
+		$candidates = array();
+		if ( ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			$candidates[] = trim( (string) wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		}
+		if ( ! empty( $_SERVER['REMOTE_ADDR'] ) ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			$candidates[] = trim( (string) wp_unslash( $_SERVER['REMOTE_ADDR'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		}
+		foreach ( $candidates as $ip ) {
+			if ( filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+				return $ip;
+			}
+		}
+		return 'unknown';
+	}
+
+	/**
+	 * Enforce sliding-window IP rate limits on public storefront AI endpoints to protect Runware credits and disk space.
+	 * Shop managers (`manage_woocommerce`) bypass generation throttles for unrestricted QA testing.
+	 *
+	 * @param string $bucket 'generate' | 'poll'.
+	 * @return true|\WP_Error
+	 */
+	private static function check_storefront_rate_limit( $bucket = 'generate' ) {
+		if ( current_user_can( 'manage_woocommerce' ) || current_user_can( 'manage_options' ) ) {
+			return true;
+		}
+
+		$ip_hash = md5( self::get_client_ip() . '|' . wp_salt( 'nonce' ) );
+		$now     = time();
+
+		if ( 'poll' === $bucket ) {
+			$max_polls = (int) apply_filters( 'mr_tee_ai_poll_rate_limit', 120 );
+			if ( $max_polls <= 0 ) {
+				return true;
+			}
+			$key  = 'mr_tee_ai_rl_poll_' . substr( $ip_hash, 0, 16 );
+			$hits = get_transient( $key );
+			$hits = is_array( $hits ) ? array_values( array_filter( $hits, static function ( $ts ) use ( $now ) { return ( $now - (int) $ts ) < 600; } ) ) : array();
+			if ( count( $hits ) >= $max_polls ) {
+				return new \WP_Error( 'rate_limited', __( 'Trop de requêtes de vérification. Veuillez patienter un instant.', 'mr-tee-editor' ) );
+			}
+			$hits[] = $now;
+			set_transient( $key, $hits, 10 * MINUTE_IN_SECONDS );
+			return true;
+		}
+
+		$settings    = AiRegistry::get_settings();
+		$hourly_max  = isset( $settings['rate_limit_per_hour'] ) ? (int) $settings['rate_limit_per_hour'] : 15;
+		$hourly_max  = (int) apply_filters( 'mr_tee_ai_rate_limit_per_hour', $hourly_max );
+		$burst_max   = (int) apply_filters( 'mr_tee_ai_rate_limit_burst', 4 );
+
+		if ( $hourly_max <= 0 && $burst_max <= 0 ) {
+			return true;
+		}
+
+		$key  = 'mr_tee_ai_rl_gen_' . substr( $ip_hash, 0, 16 );
+		$hits = get_transient( $key );
+		$hits = is_array( $hits ) ? array_values( array_filter( $hits, static function ( $ts ) use ( $now ) { return ( $now - (int) $ts ) < HOUR_IN_SECONDS; } ) ) : array();
+
+		if ( $burst_max > 0 ) {
+			$recent_hits = 0;
+			foreach ( $hits as $ts ) {
+				if ( ( $now - (int) $ts ) < 120 ) {
+					$recent_hits++;
+				}
+			}
+			if ( $recent_hits >= $burst_max ) {
+				return new \WP_Error( 'rate_limited', __( 'Veuillez patienter une minute avant de lancer une nouvelle génération IA.', 'mr-tee-editor' ) );
+			}
+		}
+
+		if ( $hourly_max > 0 && count( $hits ) >= $hourly_max ) {
+			return new \WP_Error( 'rate_limited', __( 'Limite horaire de générations IA atteinte. Veuillez réessayer plus tard.', 'mr-tee-editor' ) );
+		}
+
+		$hits[] = $now;
+		set_transient( $key, $hits, HOUR_IN_SECONDS );
+		return true;
+	}
+
+	/**
+	 * Release any active PHP session file lock before upstream Runware HTTP calls so concurrent
+	 * storefront/admin requests from the same visitor never serialize behind AI generation.
+	 */
+	private static function release_session_lock() {
+		if ( function_exists( 'session_status' ) && PHP_SESSION_ACTIVE === session_status() ) {
+			@session_write_close(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		}
 	}
 
@@ -62,8 +174,15 @@ class AiAjaxController {
 	 * All prompts, reference images, and model IDs are loaded strictly server-side.
 	 */
 	public static function handle_storefront_generate() {
+		$started_at = microtime( true );
+
 		if ( false === check_ajax_referer( 'mr_tee_frontend_upload', 'nonce', false ) ) {
 			wp_send_json_error( array( 'message' => __( 'Vérification de sécurité expirée. Veuillez recharger la page.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		$rl = self::check_storefront_rate_limit( 'generate' );
+		if ( is_wp_error( $rl ) ) {
+			wp_send_json_error( array( 'message' => $rl->get_error_message() ), 429 );
 		}
 
 		$product_id = isset( $_POST['product_id'] ) ? absint( $_POST['product_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
@@ -95,13 +214,16 @@ class AiAjaxController {
 			wp_send_json_error( array( 'message' => $customer_data_uri->get_error_message() ), 400 );
 		}
 
-		// Build ordered server-side reference list: [Admin Ref #1, Admin Ref #2, ..., Customer Photo].
-		$ref_list       = self::collect_admin_reference_images( $target_line );
+		// Build ordered server-side reference list with cache metadata (skips disk read on warm UUID cache hit).
+		$collected      = self::collect_admin_reference_images_with_meta( $target_line );
+		$ref_list       = $collected['refs'];
+		$ref_meta       = $collected['meta'];
 		$admin_ref_cnt  = count( $ref_list );
 		$customer_index = 0;
 
 		if ( '' !== $customer_data_uri ) {
 			$ref_list[]     = $customer_data_uri;
+			$ref_meta[]     = array();
 			$customer_index = $admin_ref_cnt + 1;
 		} elseif ( 0 === $admin_ref_cnt ) {
 			wp_send_json_error( array( 'message' => __( 'Veuillez importer votre image avant de générer.', 'mr-tee-editor' ) ), 400 );
@@ -118,25 +240,63 @@ class AiAjaxController {
 
 		$size_mode    = ( isset( $target_line['ai_size_mode'] ) && 'match_reference' === $target_line['ai_size_mode'] ) ? 'match_reference' : 'auto_box';
 		$remove_bg    = ! empty( $target_line['ai_remove_bg'] );
+		$upscale      = ! empty( $target_line['ai_upscale'] );
 		$target_ratio = self::compute_field_visual_ratio( $product_id, $config, $target_line );
 
 		set_transient(
 			'mr_tee_ai_task_' . md5( $task_uuid ),
 			array(
+				'status'    => 'pending',
 				'remove_bg' => $remove_bg,
+				'upscale'   => $upscale,
+				'orig_uuid' => $task_uuid,
 				'created'   => time(),
 			),
 			15 * MINUTE_IN_SECONDS
 		);
+
+		$on_retry_uuid = static function ( $orig_uuid, $new_uuid ) use ( $remove_bg, $upscale ) {
+			if ( '' !== $orig_uuid && '' !== $new_uuid && $orig_uuid !== $new_uuid ) {
+				set_transient(
+					'mr_tee_ai_task_' . md5( $orig_uuid ),
+					array(
+						'status'        => 'pending',
+						'remove_bg'     => $remove_bg,
+						'upscale'       => $upscale,
+						'orig_uuid'     => $orig_uuid,
+						'redirect_uuid' => $new_uuid,
+						'created'       => time(),
+					),
+					15 * MINUTE_IN_SECONDS
+				);
+				set_transient(
+					'mr_tee_ai_task_' . md5( $new_uuid ),
+					array(
+						'status'    => 'pending',
+						'remove_bg' => $remove_bg,
+						'upscale'   => $upscale,
+						'orig_uuid' => $orig_uuid,
+						'created'   => time(),
+					),
+					15 * MINUTE_IN_SECONDS
+				);
+			}
+		};
+
+		self::release_session_lock();
 
 		$result = RunwareClient::generate_image(
 			array(
 				'model'            => $model,
 				'prompt'           => $prompt,
 				'reference_images' => $ref_list,
+				'reference_meta'   => $ref_meta,
 				'target_ratio'     => $target_ratio,
 				'size_mode'        => $size_mode,
 				'task_uuid'        => $task_uuid,
+				'needs_alpha'      => $remove_bg,
+				'has_postprocess'  => ( $remove_bg || $upscale ),
+				'on_retry_uuid'    => $on_retry_uuid,
 			)
 		);
 
@@ -144,17 +304,28 @@ class AiAjaxController {
 			wp_send_json_error( array( 'message' => self::friendly_storefront_error( $result ) ), 502 );
 		}
 
-		self::finalize_and_send_generation_response( $result, $remove_bg );
+		self::finalize_and_send_generation_response( $result, $remove_bg, $upscale, $task_uuid, $started_at );
 	}
 
 	/**
 	 * Poll an in-progress Runware task (recovers seamlessly after slow responses / gateway timeouts).
+	 * Strictly requires a valid server-issued task transient and returns cached completed responses
+	 * immediately so gateway 504 recoveries never duplicate Runware calls or disk files.
 	 */
 	public static function handle_poll_task() {
+		$started_at = microtime( true );
+
 		$valid_front = ( false !== check_ajax_referer( 'mr_tee_frontend_upload', 'nonce', false ) );
 		$valid_admin = ( ! $valid_front && false !== check_ajax_referer( 'mr_tee_admin_nonce', 'nonce', false ) && ( current_user_can( 'manage_woocommerce' ) || current_user_can( 'edit_products' ) ) );
 		if ( ! $valid_front && ! $valid_admin ) {
 			wp_send_json_error( array( 'message' => __( 'Vérification de sécurité expirée.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		if ( $valid_front ) {
+			$rl = self::check_storefront_rate_limit( 'poll' );
+			if ( is_wp_error( $rl ) ) {
+				wp_send_json_error( array( 'message' => $rl->get_error_message() ), 429 );
+			}
 		}
 
 		$task_uuid = isset( $_POST['task_uuid'] ) ? preg_replace( '/[^a-zA-Z0-9\-]/', '', (string) wp_unslash( $_POST['task_uuid'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
@@ -163,14 +334,52 @@ class AiAjaxController {
 		}
 
 		$task_meta = get_transient( 'mr_tee_ai_task_' . md5( $task_uuid ) );
-		$remove_bg = is_array( $task_meta ) && ! empty( $task_meta['remove_bg'] );
+		if ( ! is_array( $task_meta ) ) {
+			wp_send_json_error( array( 'message' => __( 'Session de génération expirée ou introuvable. Veuillez réessayer.', 'mr-tee-editor' ) ), 404 );
+		}
 
-		$result = RunwareClient::poll_task( $task_uuid );
+		// Return cached finalized result immediately (e.g., if initial POST completed 2s after Nginx 504).
+		if ( isset( $task_meta['status'] ) && 'completed' === $task_meta['status'] && ! empty( $task_meta['response'] ) && is_array( $task_meta['response'] ) ) {
+			wp_send_json_success( $task_meta['response'] );
+		}
+
+		$orig_uuid = ! empty( $task_meta['orig_uuid'] ) ? preg_replace( '/[^a-zA-Z0-9\-]/', '', (string) $task_meta['orig_uuid'] ) : $task_uuid;
+		$poll_uuid = $task_uuid;
+		if ( ! empty( $task_meta['redirect_uuid'] ) ) {
+			$redirect_uuid = preg_replace( '/[^a-zA-Z0-9\-]/', '', (string) $task_meta['redirect_uuid'] );
+			if ( '' !== $redirect_uuid ) {
+				$poll_uuid = $redirect_uuid;
+				$next_meta = get_transient( 'mr_tee_ai_task_' . md5( $poll_uuid ) );
+				if ( is_array( $next_meta ) ) {
+					$task_meta = $next_meta;
+					if ( isset( $task_meta['status'] ) && 'completed' === $task_meta['status'] && ! empty( $task_meta['response'] ) && is_array( $task_meta['response'] ) ) {
+						wp_send_json_success( $task_meta['response'] );
+					}
+				}
+			}
+		}
+
+		// If the original request is already running post-processing/sideloading, tell browser to poll again shortly.
+		if ( isset( $task_meta['status'] ) && 'finalizing' === $task_meta['status'] && ( time() - (int) ( $task_meta['updated'] ?? 0 ) ) < 75 ) {
+			wp_send_json_success(
+				array(
+					'status'    => 'processing',
+					'task_uuid' => $poll_uuid,
+				)
+			);
+		}
+
+		$remove_bg = ! empty( $task_meta['remove_bg'] );
+		$upscale   = ! empty( $task_meta['upscale'] );
+
+		self::release_session_lock();
+
+		$result = RunwareClient::poll_task( $poll_uuid );
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $valid_admin ? $result->get_error_message() : self::friendly_storefront_error( $result ) ), 502 );
 		}
 
-		self::finalize_and_send_generation_response( $result, $remove_bg );
+		self::finalize_and_send_generation_response( $result, $remove_bg, $upscale, $orig_uuid, $started_at );
 	}
 
 	/**
@@ -178,20 +387,25 @@ class AiAjaxController {
 	 * (works even BEFORE saving the product so admin can fine-tune prompt & references live).
 	 */
 	public static function handle_admin_test_field() {
-		self::verify_admin_request();
+		$started_at = microtime( true );
+		$product_id = isset( $_POST['product_id'] ) ? absint( $_POST['product_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		self::verify_product_test_request( $product_id );
 
-		$product_id  = isset( $_POST['product_id'] ) ? absint( $_POST['product_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$model_id    = isset( $_POST['ai_model'] ) ? sanitize_key( (string) wp_unslash( $_POST['ai_model'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$raw_prompt  = isset( $_POST['ai_prompt'] ) ? trim( sanitize_textarea_field( (string) wp_unslash( $_POST['ai_prompt'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$size_mode   = ( isset( $_POST['ai_size_mode'] ) && 'match_reference' === $_POST['ai_size_mode'] ) ? 'match_reference' : 'auto_box'; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$remove_bg   = ! empty( $_POST['ai_remove_bg'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$upscale     = ! empty( $_POST['ai_upscale'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$use_def_ref = ! empty( $_POST['ai_use_default_as_ref'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$def_img_url = isset( $_POST['default_image'] ) ? esc_url_raw( trim( (string) wp_unslash( $_POST['default_image'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$def_img_id  = isset( $_POST['default_image_id'] ) ? absint( $_POST['default_image_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$box_w       = isset( $_POST['box_width'] ) ? max( 2.0, min( 100.0, floatval( $_POST['box_width'] ) ) ) : 40.0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$box_h       = isset( $_POST['box_height'] ) ? max( 2.0, min( 100.0, floatval( $_POST['box_height'] ) ) ) : 30.0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$stage_ratio = isset( $_POST['stage_ratio'] ) && floatval( $_POST['stage_ratio'] ) > 0 ? max( 0.25, min( 4.0, floatval( $_POST['stage_ratio'] ) ) ) : 1.0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
-		$task_uuid   = isset( $_POST['task_uuid'] ) ? preg_replace( '/[^a-zA-Z0-9\-]/', '', (string) wp_unslash( $_POST['task_uuid'] ) ) : wp_generate_uuid4(); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$task_uuid   = isset( $_POST['task_uuid'] ) ? preg_replace( '/[^a-zA-Z0-9\-]/', '', (string) wp_unslash( $_POST['task_uuid'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( '' === $task_uuid || strlen( $task_uuid ) < 16 ) {
+			$task_uuid = wp_generate_uuid4();
+		}
 
 		$raw_refs = array();
 		if ( ! empty( $_POST['ai_reference_images'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
@@ -213,10 +427,13 @@ class AiAjaxController {
 			wp_send_json_error( array( 'message' => $customer_data_uri->get_error_message() ), 400 );
 		}
 
-		$ref_list       = self::collect_admin_reference_images( $synthetic_line );
+		$collected      = self::collect_admin_reference_images_with_meta( $synthetic_line );
+		$ref_list       = $collected['refs'];
+		$ref_meta       = $collected['meta'];
 		$customer_index = 0;
 		if ( '' !== $customer_data_uri ) {
 			$ref_list[]     = $customer_data_uri;
+			$ref_meta[]     = array();
 			$customer_index = count( $ref_list );
 		}
 
@@ -235,20 +452,57 @@ class AiAjaxController {
 		set_transient(
 			'mr_tee_ai_task_' . md5( $task_uuid ),
 			array(
+				'status'    => 'pending',
 				'remove_bg' => $remove_bg,
+				'upscale'   => $upscale,
+				'orig_uuid' => $task_uuid,
 				'created'   => time(),
 			),
 			15 * MINUTE_IN_SECONDS
 		);
+
+		$on_retry_uuid = static function ( $orig_uuid, $new_uuid ) use ( $remove_bg, $upscale ) {
+			if ( '' !== $orig_uuid && '' !== $new_uuid && $orig_uuid !== $new_uuid ) {
+				set_transient(
+					'mr_tee_ai_task_' . md5( $orig_uuid ),
+					array(
+						'status'        => 'pending',
+						'remove_bg'     => $remove_bg,
+						'upscale'       => $upscale,
+						'orig_uuid'     => $orig_uuid,
+						'redirect_uuid' => $new_uuid,
+						'created'       => time(),
+					),
+					15 * MINUTE_IN_SECONDS
+				);
+				set_transient(
+					'mr_tee_ai_task_' . md5( $new_uuid ),
+					array(
+						'status'    => 'pending',
+						'remove_bg' => $remove_bg,
+						'upscale'   => $upscale,
+						'orig_uuid' => $orig_uuid,
+						'created'   => time(),
+					),
+					15 * MINUTE_IN_SECONDS
+				);
+			}
+		};
+
+		self::release_session_lock();
 
 		$result = RunwareClient::generate_image(
 			array(
 				'model'            => $model,
 				'prompt'           => $prompt,
 				'reference_images' => $ref_list,
+				'reference_meta'   => $ref_meta,
 				'target_ratio'     => $target_ratio,
 				'size_mode'        => $size_mode,
 				'task_uuid'        => $task_uuid,
+				'needs_alpha'      => $remove_bg,
+				'has_postprocess'  => ( $remove_bg || $upscale ),
+				'on_retry_uuid'    => $on_retry_uuid,
 			)
 		);
 
@@ -256,23 +510,22 @@ class AiAjaxController {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ), 502 );
 		}
 
-		self::finalize_and_send_generation_response( $result, $remove_bg );
+		self::finalize_and_send_generation_response( $result, $remove_bg, $upscale, $task_uuid, $started_at );
 	}
 
 	/**
-	 * Admin AI Manager: save global Runware API key, default model, and cleanup days.
+	 * Admin AI Manager: save global Runware API key, default model, rate limit, and cleanup days.
 	 */
 	public static function handle_admin_save_settings() {
-		self::verify_admin_request();
+		self::verify_ai_manager_request();
 
 		$update = array();
-		if ( isset( $_POST['api_key'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		if ( ! empty( $_POST['clear_api_key'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			$update['api_key'] = '';
+		} elseif ( isset( $_POST['api_key'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			$raw_key = trim( (string) wp_unslash( $_POST['api_key'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			// Only overwrite if user entered a non-empty key OR explicitly requested clearing it.
 			if ( '' !== $raw_key ) {
 				$update['api_key'] = $raw_key;
-			} elseif ( ! empty( $_POST['clear_api_key'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
-				$update['api_key'] = '';
 			}
 		}
 		if ( isset( $_POST['default_model_id'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
@@ -281,12 +534,19 @@ class AiAjaxController {
 		if ( isset( $_POST['cleanup_days'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			$update['cleanup_days'] = max( 1, min( 365, absint( $_POST['cleanup_days'] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		}
+		if ( isset( $_POST['rate_limit_per_hour'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			$update['rate_limit_per_hour'] = max( 0, min( 500, absint( $_POST['rate_limit_per_hour'] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		}
 
 		AiRegistry::save_settings( $update );
 
+		$msg = ! empty( $_POST['clear_api_key'] ) // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			? __( 'Clé API Runware supprimée.', 'mr-tee-editor' )
+			: __( 'Paramètres IA enregistrés.', 'mr-tee-editor' );
+
 		wp_send_json_success(
 			array(
-				'message' => __( 'Paramètres IA enregistrés.', 'mr-tee-editor' ),
+				'message' => $msg,
 				'state'   => AiRegistry::get_admin_payload(),
 			)
 		);
@@ -296,7 +556,7 @@ class AiAjaxController {
 	 * Admin AI Manager: add or update an AI image generation model.
 	 */
 	public static function handle_admin_save_model() {
-		self::verify_admin_request();
+		self::verify_ai_manager_request();
 
 		$model_data = array(
 			'editing_id'      => isset( $_POST['editing_id'] ) ? sanitize_key( (string) wp_unslash( $_POST['editing_id'] ) ) : '', // phpcs:ignore WordPress.Security.NonceVerification.Missing
@@ -327,7 +587,7 @@ class AiAjaxController {
 	 * Admin AI Manager: delete an AI model from the global list.
 	 */
 	public static function handle_admin_delete_model() {
-		self::verify_admin_request();
+		self::verify_ai_manager_request();
 
 		$model_id = isset( $_POST['model_id'] ) ? sanitize_key( (string) wp_unslash( $_POST['model_id'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$res      = AiRegistry::delete_model( $model_id );
@@ -347,7 +607,7 @@ class AiAjaxController {
 	 * Admin AI Manager: quickly promote any model as global default.
 	 */
 	public static function handle_admin_set_default_model() {
-		self::verify_admin_request();
+		self::verify_ai_manager_request();
 
 		$model_id = isset( $_POST['model_id'] ) ? sanitize_key( (string) wp_unslash( $_POST['model_id'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
 		$models   = AiRegistry::get_models();
@@ -369,7 +629,7 @@ class AiAjaxController {
 	 * Admin AI Manager: verify Runware API key via zero-cost test call.
 	 */
 	public static function handle_admin_test_connection() {
-		self::verify_admin_request();
+		self::verify_ai_manager_request();
 
 		$candidate_key = isset( $_POST['api_key'] ) ? trim( (string) wp_unslash( $_POST['api_key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$res           = RunwareClient::test_connection( $candidate_key );
@@ -381,30 +641,61 @@ class AiAjaxController {
 	}
 
 	/**
-	 * Complete post-processing (optional background removal + local sideload + WebP preview)
+	 * Poll a Runware post-processing task (upscale / removeBackground) briefly if it returns async processing.
+	 *
+	 * @param array<string, mixed>|\WP_Error $res          Initial Runware response.
+	 * @param int                            $max_attempts Max polling iterations (2s each).
+	 * @return array<string, mixed>|\WP_Error
+	 */
+	private static function await_postprocess_result( $res, $max_attempts = 4 ) {
+		if ( ! is_wp_error( $res ) && isset( $res['status'] ) && 'processing' === $res['status'] && ! empty( $res['task_uuid'] ) ) {
+			for ( $try = 0; $try < $max_attempts; $try++ ) {
+				sleep( 2 );
+				$poll = RunwareClient::poll_task( (string) $res['task_uuid'] );
+				if ( is_wp_error( $poll ) ) {
+					return $poll;
+				}
+				$res = $poll;
+				if ( ! empty( $res['image_url'] ) ) {
+					break;
+				}
+			}
+		}
+		return $res;
+	}
+
+	/**
+	 * Complete post-processing (optional 2x HD upscale BEFORE optional background removal +
+	 * local sideload + WebP preview), cache finalized response for 5 min (for 504 poll recovery),
 	 * and send clean JSON response.
 	 *
-	 * @param array<string, mixed> $result    RunwareClient response array.
-	 * @param bool                 $remove_bg Whether to run Runware background removal.
+	 * @param array<string, mixed> $result     RunwareClient response array.
+	 * @param bool                 $remove_bg  Whether to run Runware background removal.
+	 * @param bool                 $upscale    Whether to run Runware SwinIR 2x HD upscale.
+	 * @param string               $orig_uuid  Original client-supplied task UUID.
+	 * @param float                $started_at Optional microtime(true) request start timestamp.
 	 */
-	private static function finalize_and_send_generation_response( array $result, $remove_bg = false ) {
-		// Mirror transient if RunwareClient rotated task_uuid during an automatic parameter retry.
-		if ( ! empty( $result['task_uuid'] ) && (string) $result['task_uuid'] !== '' ) {
-			set_transient(
-				'mr_tee_ai_task_' . md5( (string) $result['task_uuid'] ),
-				array(
-					'remove_bg' => $remove_bg,
-					'created'   => time(),
-				),
-				15 * MINUTE_IN_SECONDS
-			);
-		}
+	private static function finalize_and_send_generation_response( array $result, $remove_bg = false, $upscale = false, $orig_uuid = '', $started_at = 0.0 ) {
+		$final_uuid = ! empty( $result['task_uuid'] ) ? (string) $result['task_uuid'] : $orig_uuid;
 
 		if ( isset( $result['status'] ) && 'processing' === $result['status'] ) {
+			if ( '' !== $final_uuid ) {
+				set_transient(
+					'mr_tee_ai_task_' . md5( $final_uuid ),
+					array(
+						'status'    => 'pending',
+						'remove_bg' => $remove_bg,
+						'upscale'   => $upscale,
+						'orig_uuid' => '' !== $orig_uuid ? $orig_uuid : $final_uuid,
+						'created'   => time(),
+					),
+					15 * MINUTE_IN_SECONDS
+				);
+			}
 			wp_send_json_success(
 				array(
 					'status'    => 'processing',
-					'task_uuid' => ! empty( $result['task_uuid'] ) ? (string) $result['task_uuid'] : '',
+					'task_uuid' => $final_uuid,
 				)
 			);
 		}
@@ -414,33 +705,79 @@ class AiAjaxController {
 			wp_send_json_error( array( 'message' => __( 'Aucune image n\'a été retournée. Veuillez réessayer.', 'mr-tee-editor' ) ), 502 );
 		}
 
+		// Mark task(s) as `finalizing` so concurrent poll requests after a gateway 504 wait for the cached result.
+		$uuids_to_mark = array_unique( array_filter( array( $orig_uuid, $final_uuid ) ) );
+		foreach ( $uuids_to_mark as $u ) {
+			$existing = get_transient( 'mr_tee_ai_task_' . md5( $u ) );
+			$meta     = is_array( $existing ) ? $existing : array();
+			$meta['status']    = 'finalizing';
+			$meta['remove_bg'] = $remove_bg;
+			$meta['upscale']   = $upscale;
+			$meta['orig_uuid'] = '' !== $orig_uuid ? $orig_uuid : $final_uuid;
+			$meta['updated']   = time();
+			set_transient( 'mr_tee_ai_task_' . md5( $u ), $meta, 15 * MINUTE_IN_SECONDS );
+		}
+
+		// Step 1: Optional 2x HD Upscale FIRST (on RGB artwork so SwinIR enhances details before alpha cutout).
+		$upscaled = false;
+		if ( $upscale ) {
+			$up_res = self::await_postprocess_result( RunwareClient::upscale_image( $image_url, 2, $remove_bg ), 4 );
+			if ( ! is_wp_error( $up_res ) && ! empty( $up_res['image_url'] ) ) {
+				$image_url = (string) $up_res['image_url'];
+				$upscaled  = true;
+			} elseif ( is_wp_error( $up_res ) && defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG ) {
+				error_log( '[MrTee AI] upscale_image fallback to original image: ' . $up_res->get_error_message() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			}
+		}
+
+		// Step 2: Optional transparent background removal (cuts crisp edges on upscaled HD output when enabled).
+		$bg_removed = false;
 		if ( $remove_bg ) {
-			$bg_res = RunwareClient::remove_background( $image_url );
+			$bg_res = self::await_postprocess_result( RunwareClient::remove_background( $image_url ), 3 );
 			if ( ! is_wp_error( $bg_res ) && ! empty( $bg_res['image_url'] ) ) {
-				$image_url = (string) $bg_res['image_url'];
+				$image_url  = (string) $bg_res['image_url'];
+				$bg_removed = true;
+			} elseif ( is_wp_error( $bg_res ) && defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG ) {
+				error_log( '[MrTee AI] removeBackground fallback to original image: ' . $bg_res->get_error_message() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			}
 		}
 
 		$stored = AiMediaStore::sideload_generated_image( $image_url );
 		if ( is_wp_error( $stored ) ) {
+			foreach ( $uuids_to_mark as $u ) {
+				delete_transient( 'mr_tee_ai_task_' . md5( $u ) );
+			}
 			wp_send_json_error( array( 'message' => $stored->get_error_message() ), 500 );
 		}
 
-		if ( ! empty( $result['task_uuid'] ) ) {
-			delete_transient( 'mr_tee_ai_task_' . md5( (string) $result['task_uuid'] ) );
+		$elapsed_ms       = $started_at > 0 ? max( 0, (int) round( ( microtime( true ) - $started_at ) * 1000 ) ) : 0;
+		$response_payload = array(
+			'status'      => 'completed',
+			'url'         => $stored['url'],
+			'preview_url' => $stored['preview_url'],
+			'filename'    => $stored['filename'],
+			'width'       => $stored['width'],
+			'height'      => $stored['height'],
+			'upscaled'    => $upscaled,
+			'bg_removed'  => $bg_removed,
+			'task_uuid'   => $final_uuid,
+			'elapsed_ms'  => $elapsed_ms,
+		);
+
+		// Cache finalized response for 5 minutes under both original & retried UUIDs for instant 504 poll recovery.
+		foreach ( $uuids_to_mark as $u ) {
+			set_transient(
+				'mr_tee_ai_task_' . md5( $u ),
+				array(
+					'status'   => 'completed',
+					'response' => $response_payload,
+					'created'  => time(),
+				),
+				5 * MINUTE_IN_SECONDS
+			);
 		}
 
-		wp_send_json_success(
-			array(
-				'status'      => 'completed',
-				'url'         => $stored['url'],
-				'preview_url' => $stored['preview_url'],
-				'filename'    => $stored['filename'],
-				'width'       => $stored['width'],
-				'height'      => $stored['height'],
-				'task_uuid'   => ! empty( $result['task_uuid'] ) ? (string) $result['task_uuid'] : '',
-			)
-		);
+		wp_send_json_success( $response_payload );
 	}
 
 	/**
@@ -494,7 +831,7 @@ class AiAjaxController {
 			return new \WP_Error( 'unreadable_file', __( 'Impossible de lire votre photo.', 'mr-tee-editor' ) );
 		}
 
-		$data_uri = AiMediaStore::bytes_to_compact_data_uri( $raw, 1536 );
+		$data_uri = AiMediaStore::bytes_to_compact_data_uri( $raw, 1280 );
 		if ( '' === $data_uri ) {
 			return new \WP_Error( 'invalid_image', __( 'Le fichier sélectionné n\'est pas une image valide (PNG, JPG ou WebP).', 'mr-tee-editor' ) );
 		}
@@ -503,23 +840,37 @@ class AiAjaxController {
 	}
 
 	/**
-	 * Collect ordered admin reference images as compact data URIs / URLs for Runware.
+	 * Collect ordered admin reference images with lazy cache metadata so warm Runware UUID cache hits
+	 * skip local disk reads and base64 re-encoding completely.
 	 *
 	 * @param array<string, mixed> $line Field config.
-	 * @return string[]
+	 * @return array{refs: string[], meta: array<int, array<string, mixed>>}
 	 */
-	private static function collect_admin_reference_images( array $line ) {
+	private static function collect_admin_reference_images_with_meta( array $line ) {
 		$refs = array();
+		$meta = array();
 		$seen = array();
 
-		if ( ! empty( $line['ai_use_default_as_ref'] ) && ( ! empty( $line['default_image'] ) || ! empty( $line['default_image_id'] ) ) ) {
-			$def_url = ! empty( $line['default_image'] ) ? (string) $line['default_image'] : '';
-			$def_id  = ! empty( $line['default_image_id'] ) ? absint( $line['default_image_id'] ) : 0;
-			$prep    = AiMediaStore::prepare_reference_image( $def_id, $def_url );
-			if ( '' !== $prep ) {
-				$refs[]                  = $prep;
-				$seen[ md5( $def_url ) ] = true;
+		$push_candidate = static function ( $att_id, $url ) use ( &$refs, &$meta, &$seen ) {
+			$prep = AiMediaStore::prepare_reference_image_with_meta( $att_id, $url, true );
+			if ( '' === $prep['source'] && '' === $prep['local_path'] ) {
+				return;
 			}
+			$dedup_key = '' !== $prep['local_path']
+				? 'path:' . md5( $prep['local_path'] )
+				: ( '' !== $url ? 'url:' . md5( $url ) : 'id:' . (int) $att_id );
+			if ( isset( $seen[ $dedup_key ] ) ) {
+				return;
+			}
+			$seen[ $dedup_key ] = true;
+			$refs[]             = $prep['source'];
+			$meta[]             = $prep;
+		};
+
+		if ( ! empty( $line['ai_use_default_as_ref'] ) && ( ! empty( $line['default_image'] ) || ! empty( $line['default_image_id'] ) ) ) {
+			$def_url = ! empty( $line['default_image'] ) ? trim( (string) $line['default_image'] ) : '';
+			$def_id  = ! empty( $line['default_image_id'] ) ? absint( $line['default_image_id'] ) : 0;
+			$push_candidate( $def_id, $def_url );
 		}
 
 		if ( ! empty( $line['ai_reference_images'] ) && is_array( $line['ai_reference_images'] ) ) {
@@ -538,20 +889,39 @@ class AiAjaxController {
 				if ( '' === $r_url && $r_id <= 0 ) {
 					continue;
 				}
-				if ( '' !== $r_url && isset( $seen[ md5( $r_url ) ] ) ) {
-					continue;
-				}
-				$prep = AiMediaStore::prepare_reference_image( $r_id, $r_url );
-				if ( '' !== $prep ) {
-					$refs[] = $prep;
-					if ( '' !== $r_url ) {
-						$seen[ md5( $r_url ) ] = true;
+				$push_candidate( $r_id, $r_url );
+			}
+		}
+
+		return array(
+			'refs' => $refs,
+			'meta' => $meta,
+		);
+	}
+
+	/**
+	 * Collect ordered admin reference images as compact data URIs / URLs for Runware.
+	 *
+	 * @param array<string, mixed> $line Field config.
+	 * @return string[]
+	 */
+	private static function collect_admin_reference_images( array $line ) {
+		$collected = self::collect_admin_reference_images_with_meta( $line );
+		$out       = array();
+		foreach ( $collected['refs'] as $i => $src ) {
+			if ( '' !== $src ) {
+				$out[] = $src;
+			} elseif ( ! empty( $collected['meta'][ $i ]['local_path'] ) && is_readable( (string) $collected['meta'][ $i ]['local_path'] ) ) {
+				$raw = @file_get_contents( (string) $collected['meta'][ $i ]['local_path'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.NoSilencedErrors.Discouraged
+				if ( is_string( $raw ) && '' !== $raw ) {
+					$uri = AiMediaStore::bytes_to_compact_data_uri( $raw, 1280 );
+					if ( '' !== $uri ) {
+						$out[] = $uri;
 					}
 				}
 			}
 		}
-
-		return $refs;
+		return $out;
 	}
 
 	/**

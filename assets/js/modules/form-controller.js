@@ -11,7 +11,7 @@
  * @package MrTeeEditor\Assets\Modules
  */
 
-import { SvgRenderer } from './svg-renderer.js?v=2.7.1';
+import { SvgRenderer } from './svg-renderer.js?v=2.7.4';
 
 const SVG_PLACEHOLDER_IMAGE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
 const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml']);
@@ -98,7 +98,7 @@ export class FormController {
 			return this._printExporterClass;
 		}
 		if (!this._printExporterPromise) {
-			this._printExporterPromise = import('./print-exporter.js?v=2.7.1')
+			this._printExporterPromise = import('./print-exporter.js?v=2.7.4')
 				.then((mod) => {
 					this._printExporterClass = mod.PrintExporter;
 					if (typeof window !== 'undefined') {
@@ -1194,18 +1194,100 @@ export class FormController {
 				return; // Let WooCommerce handle unselected variation alert natively
 			}
 
-			this.store.validateWarnings();
-			if (this.store.state.hasUneditedWarnings) {
-				e.preventDefault();
-				e.stopImmediatePropagation();
-				this.showWarningModal();
+			e.preventDefault();
+			e.stopImmediatePropagation();
+
+			const continueCartValidation = () => {
+				this.store.validateWarnings();
+
+				// Also warn if shopper selected a photo on an AI card without clicking "Générer" yet
+				const aiPendingWarnings = [];
+				if (this.container) {
+					this.container.querySelectorAll('.mr-tee-ai-field-card').forEach((aiCard) => {
+						if (aiCard.dataset.mrTeeAiHasSelectedFile === '1' && aiCard.dataset.mrTeeAiHasGenerated !== '1') {
+							const refId = aiCard.getAttribute('data-ref-id') || '';
+							const lblEl = aiCard.querySelector('.mr-tee-img-field-label');
+							const label = (lblEl && lblEl.textContent ? lblEl.textContent.trim() : '') || 'Image IA';
+							aiPendingWarnings.push({
+								id: refId,
+								type: 'AI_PENDING',
+								name: label,
+								value: label,
+							});
+						}
+					});
+				}
+				if (aiPendingWarnings.length > 0) {
+					const existingIds = new Set((this.store.state.warnings || []).map((w) => w && w.id));
+					const mergedWarnings = (this.store.state.warnings || []).map((w) => {
+						const match = aiPendingWarnings.find((ap) => ap.id && w && ap.id === w.id);
+						return match || w;
+					});
+					aiPendingWarnings.forEach((ap) => {
+						if (!existingIds.has(ap.id)) {
+							mergedWarnings.push(ap);
+						}
+					});
+					this.store.state.warnings = mergedWarnings;
+					this.store.state.hasUneditedWarnings = true;
+				}
+
+				if (this.store.state.hasUneditedWarnings) {
+					this.showWarningModal();
+					return;
+				}
+				this.runExportAndSubmit();
+			};
+
+			if (this.pendingUploads.length > 0) {
+				if (this._awaitingPendingBeforeCart) return false;
+				this._awaitingPendingBeforeCart = true;
+				const i18n = (window.mrTeeProductData && window.mrTeeProductData.i18n) || {};
+				const btn = this.addToCartBtn;
+				const origText = btn ? (btn.tagName === 'INPUT' ? btn.value : btn.textContent) : '';
+				const origHtml = btn && btn.tagName !== 'INPUT' ? btn.innerHTML : '';
+				if (btn) {
+					btn.setAttribute('aria-busy', 'true');
+					btn.style.pointerEvents = 'none';
+					btn.style.opacity = '0.75';
+					if (btn.tagName === 'INPUT') {
+						btn.value = i18n.aiWaitGeneration || 'Génération en cours...';
+					} else {
+						btn.textContent = i18n.aiWaitGeneration || 'Génération en cours...';
+					}
+				}
+				const restoreWaitBtn = () => {
+					this._awaitingPendingBeforeCart = false;
+					if (btn) {
+						btn.removeAttribute('aria-busy');
+						btn.style.pointerEvents = '';
+						btn.style.opacity = '';
+						if (btn.tagName === 'INPUT') {
+							btn.value = origText;
+						} else if (origHtml) {
+							btn.innerHTML = origHtml;
+						}
+					}
+				};
+				Promise.allSettled(this.pendingUploads.slice()).then((settled) => {
+					restoreWaitBtn();
+					const failedAi = settled.find((s) => s.status === 'fulfilled' && s.value && s.value.isAiJob && s.value.ok === false);
+					if (failedAi) {
+						const failCard = failedAi.value.card;
+						if (failCard) {
+							this.notifySideFocus(failCard);
+							failCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+							const retryBtn = failCard.querySelector('.mr-tee-ai-generate-btn:not(:disabled), .mr-tee-ai-upload-btn');
+							if (retryBtn) retryBtn.focus();
+						}
+						return;
+					}
+					continueCartValidation();
+				});
 				return false;
 			}
 
-			// No warnings: pause submission, prepare preview & payload, then re-submit
-			e.preventDefault();
-			e.stopImmediatePropagation();
-			this.runExportAndSubmit();
+			continueCartValidation();
 		};
 
 		const prefetchBtnTargets = new Set();
@@ -1239,9 +1321,9 @@ export class FormController {
 						const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
 							? CSS.escape(String(w.id))
 							: String(w.id).replace(/"/g, '\\"');
-						const el = this.container.querySelector(
-							`input[data-ref-id="${safeId}"], textarea[data-ref-id="${safeId}"], [data-ref-id="${safeId}"]`
-						);
+						// Prefer direct input/textarea over wrapper divs (e.g. .mr-tee-ai-field-card also carries data-ref-id)
+						const el = this.container.querySelector(`input[data-ref-id="${safeId}"], textarea[data-ref-id="${safeId}"]`)
+							|| this.container.querySelector(`[data-ref-id="${safeId}"]`);
 						if (el) {
 							targetInput = el;
 							break;
@@ -1263,11 +1345,23 @@ export class FormController {
 					} else {
 						this.notifySideFocus(targetInput);
 					}
-					if (targetInput.classList.contains('mr-tee-image-file-input') || targetInput.classList.contains('mr-tee-ai-file-input')) {
-						const card = targetInput.closest('.mr-tee-image-field-card');
-						const btn = card ? card.querySelector('.mr-tee-image-upload-btn, .mr-tee-ai-upload-btn') : null;
-						if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-						if (btn) btn.focus();
+					const imageCard = targetInput.classList.contains('mr-tee-image-field-card')
+						? targetInput
+						: ((targetInput.classList.contains('mr-tee-image-file-input') || targetInput.classList.contains('mr-tee-ai-file-input'))
+							? targetInput.closest('.mr-tee-image-field-card')
+							: null);
+					if (imageCard) {
+						const genBtn = imageCard.querySelector('.mr-tee-ai-generate-btn');
+						const uploadBtn = imageCard.querySelector('.mr-tee-image-upload-btn, .mr-tee-ai-upload-btn');
+						const focusBtn = (genBtn && !genBtn.disabled && imageCard.dataset.mrTeeAiHasSelectedFile === '1')
+							? genBtn
+							: uploadBtn;
+						imageCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+						if (focusBtn) {
+							focusBtn.focus();
+							focusBtn.classList.add('mr-tee-focus-pulse');
+							setTimeout(() => focusBtn.classList.remove('mr-tee-focus-pulse'), 1100);
+						}
 					} else {
 						targetInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
 						targetInput.focus();
@@ -1601,6 +1695,7 @@ export class FormController {
 			const thumbWrap = card.querySelector('.mr-tee-img-field-thumb');
 			const statusEl = card.querySelector('.mr-tee-img-field-status');
 			const defaultImg = card.getAttribute('data-default-image') || '';
+			const defaultThumb = card.getAttribute('data-default-thumb') || defaultImg;
 
 			const detachActiveUpload = () => {
 				if (card._activeUploadPromise) {
@@ -1626,7 +1721,7 @@ export class FormController {
 					if (thumbWrap) {
 						if (defaultImg) {
 							thumbWrap.classList.remove('is-empty');
-							thumbWrap.innerHTML = `<img src="${SvgRenderer.escapeXml(defaultImg)}" alt="" />`;
+							thumbWrap.innerHTML = `<img src="${SvgRenderer.escapeXml(defaultThumb)}" alt="" />`;
 						} else {
 							thumbWrap.classList.add('is-empty');
 							thumbWrap.innerHTML = `<span class="mr-tee-img-field-placeholder-icon" aria-hidden="true">${SVG_PLACEHOLDER_IMAGE}</span>`;
@@ -1756,7 +1851,7 @@ export class FormController {
 
 		// Lazily load AI image field controller ONLY when this product actually has an AI image field.
 		if (this.container.querySelector('.mr-tee-ai-field-card')) {
-			import('./ai-field-controller.js?v=2.7.1')
+			import('./ai-field-controller.js?v=2.7.4')
 				.then((mod) => {
 					if (mod && typeof mod.bindAiImageFields === 'function') {
 						mod.bindAiImageFields(this.container, this.store, this);
@@ -1847,10 +1942,19 @@ export class FormController {
 		this.bypassWarning = true;
 		this._awaitingCartRedirect = true;
 
+		if (this._submitResetTimer) {
+			clearTimeout(this._submitResetTimer);
+			this._submitResetTimer = null;
+		}
+
 		const cartUrl = (window.mrTeeProductData && window.mrTeeProductData.cartUrl) || '';
 		if (window.jQuery && cartUrl && !this._boundAjaxRedirect) {
 			this._boundAjaxRedirect = true;
 			window.jQuery(document.body).on('added_to_cart.mrTeeRedirect', () => {
+				if (this._submitResetTimer) {
+					clearTimeout(this._submitResetTimer);
+					this._submitResetTimer = null;
+				}
 				if (this._awaitingCartRedirect) {
 					this._awaitingCartRedirect = false;
 					window.location.href = normalizeSameHostUrl(cartUrl) || cartUrl;
@@ -1889,7 +1993,16 @@ export class FormController {
 			this.addToCartBtn.click();
 		}
 
-		setTimeout(() => {
+		const clearResetTimer = () => {
+			if (this._submitResetTimer) {
+				clearTimeout(this._submitResetTimer);
+				this._submitResetTimer = null;
+			}
+		};
+		window.addEventListener('pagehide', clearResetTimer, { once: true });
+
+		this._submitResetTimer = setTimeout(() => {
+			this._submitResetTimer = null;
 			if (typeof restoreBtn === 'function') {
 				restoreBtn();
 			} else {
@@ -1897,7 +2010,7 @@ export class FormController {
 				this.isSubmitting = false;
 				this._awaitingCartRedirect = false;
 			}
-		}, 2500);
+		}, 15000);
 	}
 
 	updateModalCountDisplay(count) {
@@ -1935,11 +2048,15 @@ export class FormController {
 		const textEl = document.getElementById('mr-tee-warning-text');
 		const warnings = (this.store && this.store.state && Array.isArray(this.store.state.warnings)) ? this.store.state.warnings : [];
 		if (textEl) {
-			if (warnings.length > 0) {
+			if (warnings.length === 1 && warnings[0] && warnings[0].type === 'AI_PENDING') {
+				const pendingName = warnings[0].name || i18n.fieldDefault || 'Image IA';
+				const pendingTpl = i18n.aiNotGeneratedHint || 'Vous avez importé une photo pour « %s » sans encore cliquer sur Générer. Cliquez sur « Modifier » pour générer votre aperçu, ou continuez avec l\'image par défaut.';
+				textEl.textContent = pendingTpl.replace('%s', pendingName);
+			} else if (warnings.length > 0) {
 				const maxShow = 3;
 				const labels = warnings.slice(0, maxShow).map((w) => {
 					const name = w.name || i18n.fieldDefault || 'Champ';
-					if (w.type === 'IMAGE') {
+					if (w.type === 'IMAGE' || w.type === 'AI_PENDING') {
 						return name;
 					}
 					const rawVal = String(w.value || '').trim().replace(/\s+/g, ' ');

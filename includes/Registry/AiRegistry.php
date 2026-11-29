@@ -181,13 +181,15 @@ class AiRegistry {
 			$default_model_id = $first_key ? (string) $first_key : '';
 		}
 
-		$cleanup_days = isset( $raw['cleanup_days'] ) ? max( 1, min( 365, absint( $raw['cleanup_days'] ) ) ) : 14;
+		$cleanup_days        = isset( $raw['cleanup_days'] ) ? max( 1, min( 365, absint( $raw['cleanup_days'] ) ) ) : 14;
+		$rate_limit_per_hour = array_key_exists( 'rate_limit_per_hour', $raw ) ? max( 0, min( 500, absint( $raw['rate_limit_per_hour'] ) ) ) : 15;
 
 		self::$settings_cache = array(
-			'api_key'          => $api_key,
-			'default_model_id' => $default_model_id,
-			'models'           => $models,
-			'cleanup_days'     => $cleanup_days,
+			'api_key'             => $api_key,
+			'default_model_id'    => $default_model_id,
+			'models'              => $models,
+			'cleanup_days'        => $cleanup_days,
+			'rate_limit_per_hour' => $rate_limit_per_hour,
 		);
 
 		return self::$settings_cache;
@@ -202,10 +204,11 @@ class AiRegistry {
 	public static function save_settings( array $settings ) {
 		$current = self::get_settings();
 		$merged  = array(
-			'api_key'          => isset( $settings['api_key'] ) ? trim( (string) $settings['api_key'] ) : $current['api_key'],
-			'default_model_id' => isset( $settings['default_model_id'] ) ? sanitize_key( (string) $settings['default_model_id'] ) : $current['default_model_id'],
-			'models'           => isset( $settings['models'] ) && is_array( $settings['models'] ) ? $settings['models'] : $current['models'],
-			'cleanup_days'     => isset( $settings['cleanup_days'] ) ? max( 1, min( 365, absint( $settings['cleanup_days'] ) ) ) : $current['cleanup_days'],
+			'api_key'             => isset( $settings['api_key'] ) ? trim( (string) $settings['api_key'] ) : $current['api_key'],
+			'default_model_id'    => isset( $settings['default_model_id'] ) ? sanitize_key( (string) $settings['default_model_id'] ) : $current['default_model_id'],
+			'models'              => isset( $settings['models'] ) && is_array( $settings['models'] ) ? $settings['models'] : $current['models'],
+			'cleanup_days'        => isset( $settings['cleanup_days'] ) ? max( 1, min( 365, absint( $settings['cleanup_days'] ) ) ) : $current['cleanup_days'],
+			'rate_limit_per_hour' => array_key_exists( 'rate_limit_per_hour', $settings ) ? max( 0, min( 500, absint( $settings['rate_limit_per_hour'] ) ) ) : $current['rate_limit_per_hour'],
 		);
 
 		$clean_models = array();
@@ -255,13 +258,16 @@ class AiRegistry {
 		$raw_id = isset( $entry['id'] ) ? (string) $entry['id'] : $fallback_id;
 		$id     = sanitize_key( $raw_id );
 		if ( '' === $id && '' !== $name ) {
-			$id = sanitize_key( str_replace( array( ':', '@', '.', '-', ' ' ), '_', strtolower( $name ) ) );
+			$slug_src = function_exists( 'remove_accents' ) ? remove_accents( $name ) : $name;
+			$slug_src = preg_replace( '/[^a-zA-Z0-9]+/', '_', strtolower( $slug_src ) );
+			$id       = trim( sanitize_key( (string) $slug_src ), '_' );
 		}
 		if ( '' === $id && '' !== $air_id ) {
-			$id = sanitize_key( str_replace( array( ':', '@', '.', '-' ), '_', strtolower( $air_id ) ) );
+			$slug_src = preg_replace( '/[^a-zA-Z0-9]+/', '_', strtolower( $air_id ) );
+			$id       = trim( sanitize_key( (string) $slug_src ), '_' );
 		}
 		if ( strlen( $id ) > 48 ) {
-			$id = substr( $id, 0, 48 );
+			$id = trim( substr( $id, 0, 48 ), '_' );
 		}
 
 		$quality = isset( $entry['quality'] ) ? trim( sanitize_text_field( (string) $entry['quality'] ) ) : '';
@@ -503,11 +509,12 @@ class AiRegistry {
 	public static function get_admin_payload() {
 		$settings = self::get_settings();
 		return array(
-			'hasApiKey'      => self::has_api_key(),
-			'maskedApiKey'   => self::get_masked_api_key(),
-			'defaultModelId' => $settings['default_model_id'],
-			'cleanupDays'    => $settings['cleanup_days'],
-			'models'         => array_values( $settings['models'] ),
+			'hasApiKey'        => self::has_api_key(),
+			'maskedApiKey'     => self::get_masked_api_key(),
+			'defaultModelId'   => $settings['default_model_id'],
+			'cleanupDays'      => $settings['cleanup_days'],
+			'rateLimitPerHour' => isset( $settings['rate_limit_per_hour'] ) ? (int) $settings['rate_limit_per_hour'] : 15,
+			'models'           => array_values( $settings['models'] ),
 		);
 	}
 }

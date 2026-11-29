@@ -142,7 +142,10 @@ class EngineSelectorMetabox {
 			<div id="mr-tee-settings-panel" class="mr-tee-settings-panel" style="<?php echo $is_mr_tee ? '' : 'display:none;'; ?>">
 				<fieldset id="mr-tee-settings-fieldset" class="mr-tee-settings-fieldset" <?php disabled( ! $is_mr_tee ); ?>>
 					<!-- Compact Top Navigation Row: 4 Tabs + Dirty Indicator + Inline Preset Loader -->
-					<?php $ai_models_list = AiRegistry::get_models(); ?>
+					<?php
+					$ai_models_list = AiRegistry::get_models();
+					$can_manage_ai  = current_user_can( 'manage_woocommerce' ) || current_user_can( 'manage_options' );
+					?>
 					<div class="mr-tee-topbar">
 						<div class="mr-tee-tabs-nav" role="tablist" aria-label="<?php esc_attr_e( 'Sections du configurateur', 'mr-tee-editor' ); ?>">
 							<button type="button" id="mr-tee-tab-btn-stage" class="mr-tee-tab-btn is-active" data-tab="tab-stage" role="tab" aria-selected="true" aria-controls="tab-stage">
@@ -152,10 +155,12 @@ class EngineSelectorMetabox {
 								<span aria-hidden="true">🔤</span> <?php esc_html_e( 'Polices', 'mr-tee-editor' ); ?>
 								<span class="mr-tee-tab-count" id="mr-tee-tab-fonts-badge"><?php echo esc_html( count( $allowed_fonts ) ); ?></span>
 							</button>
-							<button type="button" id="mr-tee-tab-btn-ai" class="mr-tee-tab-btn" data-tab="tab-ai" role="tab" aria-selected="false" aria-controls="tab-ai">
-								<span aria-hidden="true">✨</span> <?php esc_html_e( 'IA', 'mr-tee-editor' ); ?>
-								<span class="mr-tee-tab-count" id="mr-tee-tab-ai-badge"><?php echo esc_html( count( $ai_models_list ) ); ?></span>
-							</button>
+							<?php if ( $can_manage_ai ) : ?>
+								<button type="button" id="mr-tee-tab-btn-ai" class="mr-tee-tab-btn" data-tab="tab-ai" role="tab" aria-selected="false" aria-controls="tab-ai">
+									<span aria-hidden="true">✨</span> <?php esc_html_e( 'IA', 'mr-tee-editor' ); ?>
+									<span class="mr-tee-tab-count" id="mr-tee-tab-ai-badge"><?php echo esc_html( count( $ai_models_list ) ); ?></span>
+								</button>
+							<?php endif; ?>
 							<button type="button" id="mr-tee-tab-btn-export" class="mr-tee-tab-btn" data-tab="tab-export" role="tab" aria-selected="false" aria-controls="tab-export">
 								<span aria-hidden="true">⚙️</span> <?php esc_html_e( 'Export & Avancé', 'mr-tee-editor' ); ?>
 							</button>
@@ -397,10 +402,12 @@ class EngineSelectorMetabox {
 						</div>
 					</div>
 
-					<!-- TAB 3: Dedicated AI Manager (Runware API Key + Multi-Model Library, just like Font Manager) -->
-					<div id="tab-ai" class="mr-tee-tab-pane" role="tabpanel" aria-labelledby="mr-tee-tab-btn-ai">
-						<?php AiSettingsPage::render_manager_panel( 'metabox' ); ?>
-					</div>
+					<?php if ( $can_manage_ai ) : ?>
+						<!-- TAB 3: Dedicated AI Manager (Runware API Key + Multi-Model Library, just like Font Manager) -->
+						<div id="tab-ai" class="mr-tee-tab-pane" role="tabpanel" aria-labelledby="mr-tee-tab-btn-ai">
+							<?php AiSettingsPage::render_manager_panel( 'metabox' ); ?>
+						</div>
+					<?php endif; ?>
 
 					<!-- TAB 4: Export, Gallery, NBDesigner Bridge & Advanced Repeater -->
 					<div id="tab-export" class="mr-tee-tab-pane" role="tabpanel" aria-labelledby="mr-tee-tab-btn-export">
@@ -903,6 +910,7 @@ class EngineSelectorMetabox {
 						$ai_use_def_as_ref = isset( $line_data['ai_use_default_as_ref'] ) ? ! empty( $line_data['ai_use_default_as_ref'] ) : ( ( 'ai_image' === $existing_type && isset( $existing['ai_use_default_as_ref'] ) ) ? ! empty( $existing['ai_use_default_as_ref'] ) : false );
 						$ai_size_mode      = ( isset( $line_data['ai_size_mode'] ) && 'match_reference' === $line_data['ai_size_mode'] ) ? 'match_reference' : 'auto_box';
 						$ai_remove_bg      = isset( $line_data['ai_remove_bg'] ) ? ! empty( $line_data['ai_remove_bg'] ) : false;
+						$ai_upscale        = isset( $line_data['ai_upscale'] ) ? ! empty( $line_data['ai_upscale'] ) : false;
 						$ai_btn_lbl_raw    = isset( $line_data['ai_button_label'] ) ? trim( sanitize_text_field( (string) $line_data['ai_button_label'] ) ) : '';
 						$ai_btn_label      = '' !== $ai_btn_lbl_raw ? $ai_btn_lbl_raw : __( 'Générer', 'mr-tee-editor' );
 
@@ -940,6 +948,7 @@ class EngineSelectorMetabox {
 						$sanitized_line['ai_reference_images']   = $clean_ai_refs;
 						$sanitized_line['ai_size_mode']          = $ai_size_mode;
 						$sanitized_line['ai_remove_bg']          = $ai_remove_bg;
+						$sanitized_line['ai_upscale']            = $ai_upscale;
 						$sanitized_line['ai_button_label']       = $ai_btn_label;
 					}
 				} else {
@@ -955,6 +964,7 @@ class EngineSelectorMetabox {
 						$existing_text['ai_reference_images'],
 						$existing_text['ai_size_mode'],
 						$existing_text['ai_remove_bg'],
+						$existing_text['ai_upscale'],
 						$existing_text['ai_button_label']
 					);
 

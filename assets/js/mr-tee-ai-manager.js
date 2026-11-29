@@ -96,22 +96,26 @@
 		const models = Array.isArray(state.models) ? state.models : [];
 		const defId = state.defaultModelId || '';
 
-		// 1. Key status pill
+		// 1. Key status pill & clear-key button
 		const $pill = $panel.find('[data-ai-key-pill]');
+		const $clearBtn = $panel.find('.mr-tee-ai-btn-clear-key');
 		if (state.hasApiKey) {
 			$pill
 				.removeClass('is-missing')
 				.addClass('is-configured')
 				.text(`✓ Clé active (${state.maskedApiKey || '••••'})`);
 			$panel.find('.mr-tee-ai-api-key-input').attr('placeholder', 'Laisser vide pour conserver la clé enregistrée (ou coller une nouvelle clé)...');
+			$clearBtn.show();
 		} else {
 			$pill
 				.removeClass('is-configured')
 				.addClass('is-missing')
 				.text('⚠️ Clé API non configurée');
+			$panel.find('.mr-tee-ai-api-key-input').attr('placeholder', 'Collez votre clé API Runware (https://my.runware.ai)...');
+			$clearBtn.hide();
 		}
 
-		// 2. Global default model select
+		// 2. Global default model select & numeric limits
 		const $defSel = $panel.find('.mr-tee-ai-default-model-select');
 		if ($defSel.length) {
 			let optsHtml = '';
@@ -121,6 +125,12 @@
 				optsHtml += `<option value="${escapeHtml(m.id)}"${sel}>${escapeHtml(m.name)} [${escapeHtml(m.air_id)}]</option>`;
 			});
 			$defSel.html(optsHtml);
+		}
+		if (state.rateLimitPerHour !== undefined) {
+			$panel.find('.mr-tee-ai-rate-limit-input').val(state.rateLimitPerHour);
+		}
+		if (state.cleanupDays !== undefined) {
+			$panel.find('.mr-tee-ai-cleanup-days-input').val(state.cleanupDays);
 		}
 
 		// 3. Cleanup days
@@ -185,7 +195,7 @@
 		if (window.__mrTeeAiManagerBound) return;
 		window.__mrTeeAiManagerBound = true;
 
-		// Save Global Runware API Key, Default Model & Cleanup Days
+		// Save Global Runware API Key, Default Model, Rate Limit & Cleanup Days
 		$(document).on('click', '.mr-tee-ai-btn-save-settings', function() {
 			const cfg = getConfig();
 			if (!cfg) return;
@@ -198,11 +208,13 @@
 			$btn.prop('disabled', true);
 			setStatus($status, 'Enregistrement en cours...', 'loading');
 
+			const rawRateLimit = $panel.find('.mr-tee-ai-rate-limit-input').val();
 			$.post(cfg.ajaxUrl, {
 				action: 'mr_tee_ai_save_settings',
 				nonce: cfg.nonce,
 				api_key: ($keyInput.val() || '').trim(),
 				default_model_id: $panel.find('.mr-tee-ai-default-model-select').val() || '',
+				rate_limit_per_hour: rawRateLimit !== undefined && rawRateLimit !== '' ? rawRateLimit : 15,
 				cleanup_days: $panel.find('.mr-tee-ai-cleanup-days-input').val() || 14,
 			})
 				.done(function(resp) {
@@ -223,6 +235,45 @@
 				});
 		});
 
+		// Revoke / Clear stored Runware API Key
+		$(document).on('click', '.mr-tee-ai-btn-clear-key', function() {
+			const cfg = getConfig();
+			if (!cfg) return;
+			if (!window.confirm('Supprimer la clé API Runware enregistrée ? Les générations IA seront désactivées tant qu\'une nouvelle clé ne sera pas ajoutée.')) {
+				return;
+			}
+
+			const $btn = $(this);
+			const $panel = $btn.closest('.mr-tee-ai-manager-panel');
+			const $status = $panel.find('.mr-tee-ai-settings-status');
+			const $keyInput = $panel.find('.mr-tee-ai-api-key-input');
+
+			$btn.prop('disabled', true);
+			setStatus($status, 'Suppression de la clé en cours...', 'loading');
+
+			$.post(cfg.ajaxUrl, {
+				action: 'mr_tee_ai_save_settings',
+				nonce: cfg.nonce,
+				clear_api_key: 1,
+			})
+				.done(function(resp) {
+					if (resp && resp.success && resp.data) {
+						$keyInput.val('');
+						syncGlobalState(resp.data.state);
+						setStatus($status, resp.data.message || 'Clé API supprimée.', 'ok');
+					} else {
+						setStatus($status, (resp && resp.data && resp.data.message) || 'Impossible de supprimer la clé.', 'error');
+					}
+				})
+				.fail(function(xhr) {
+					const msg = (xhr && xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'Erreur réseau lors de la suppression de la clé.';
+					setStatus($status, '✕ ' + msg, 'error');
+				})
+				.always(function() {
+					$btn.prop('disabled', false);
+				});
+		});
+
 		// Instant save when changing default model dropdown
 		$(document).on('change', '.mr-tee-ai-default-model-select', function() {
 			const cfg = getConfig();
@@ -233,16 +284,32 @@
 			const modelId = $sel.val() || '';
 			if (!modelId) return;
 
+			const prevModelId = (cfg.state && cfg.state.defaultModelId) || '';
+			$sel.prop('disabled', true);
+			setStatus($status, 'Mise à jour du modèle par défaut...', 'loading');
+
 			$.post(cfg.ajaxUrl, {
 				action: 'mr_tee_ai_set_default_model',
 				nonce: cfg.nonce,
 				model_id: modelId,
-			}).done(function(resp) {
-				if (resp && resp.success && resp.data) {
-					syncGlobalState(resp.data.state);
-					setStatus($status, resp.data.message || 'Modèle par défaut mis à jour.', 'ok');
-				}
-			});
+			})
+				.done(function(resp) {
+					if (resp && resp.success && resp.data) {
+						syncGlobalState(resp.data.state);
+						setStatus($status, resp.data.message || 'Modèle par défaut mis à jour.', 'ok');
+					} else {
+						if (prevModelId) $sel.val(prevModelId);
+						setStatus($status, '✕ ' + ((resp && resp.data && resp.data.message) || 'Impossible de mettre à jour le modèle par défaut.'), 'error');
+					}
+				})
+				.fail(function(xhr) {
+					if (prevModelId) $sel.val(prevModelId);
+					const msg = (xhr && xhr.responseJSON && xhr.responseJSON.data && xhr.responseJSON.data.message) || 'Erreur réseau lors de la mise à jour du modèle par défaut.';
+					setStatus($status, '✕ ' + msg, 'error');
+				})
+				.always(function() {
+					$sel.prop('disabled', false);
+				});
 		});
 
 		// Test Runware API Connection

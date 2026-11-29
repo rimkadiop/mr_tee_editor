@@ -1589,9 +1589,17 @@
 				const boxPrefix = isAiImage ? '✨ ' : (isImage ? '🖼️ ' : '');
 				$box.find('.mr-tee-box-badge').text(`${idx + 1}. ${boxPrefix}${labelVal}`);
 
+				const stageEl = document.getElementById(`mr-tee-box-svg-${idx}`);
+				if (stageEl && stageEl._adminTestPreviewUrl) {
+					delete stageEl._adminTestPreviewUrl;
+					delete stageEl._adminTestFullUrl;
+				}
+				$panel.find('.mr-tee-btn-ai-apply-test, .mr-tee-btn-ai-clear-test').hide();
+
 				if (isAiImage) {
 					self.renderAiRefsStrip(idx);
 					self.syncAiPromptLegend(idx);
+					self.syncAiDpiHint(idx);
 				}
 
 				// Give image / AI image fields a practical initial height, clamping curTop cleanly when curTop > 85
@@ -1830,18 +1838,31 @@
 			const offset = (useDef && defUrl) ? 1 : 0;
 
 			let html = '';
+			const total = list.length;
 			list.forEach((item, rIdx) => {
 				const url = this.normalizeAdminAssetUrl((item && item.url) || '');
 				if (!url) return;
+				const orderHtml = total > 1
+					? `<span class="mr-tee-ai-ref-order">
+						<button type="button" class="mr-tee-ai-ref-move" data-dir="-1" data-field-index="${idx}" data-ref-index="${rIdx}" ${rIdx === 0 ? 'disabled' : ''} title="Déplacer avant" aria-label="Déplacer avant">◀</button>
+						<button type="button" class="mr-tee-ai-ref-move" data-dir="1" data-field-index="${idx}" data-ref-index="${rIdx}" ${rIdx === total - 1 ? 'disabled' : ''} title="Déplacer après" aria-label="Déplacer après">▶</button>
+					</span>`
+					: '';
 				html += `
 					<div class="mr-tee-ai-ref-thumb" data-ref-index="${rIdx}">
 						<img src="${this.escapeXml(url)}" alt="" loading="lazy" decoding="async" />
 						<span class="mr-tee-ai-ref-badge">#${offset + rIdx + 1}</span>
+						${orderHtml}
 						<button type="button" class="mr-tee-ai-ref-remove" data-field-index="${idx}" data-ref-index="${rIdx}" aria-label="Retirer cette référence">&times;</button>
 					</div>
 				`;
 			});
 			$strip.html(html);
+
+			const $addBtn = $panel.find('.mr-tee-btn-add-ai-ref');
+			$addBtn.prop('disabled', total >= 6);
+			$addBtn.attr('title', total >= 6 ? 'Maximum 6 images de référence atteint' : '');
+			$panel.find('.mr-tee-ai-refs-count').text(`${total}/6 · Cachée au client.`);
 		}
 
 		syncAiPromptLegend(idx) {
@@ -1866,6 +1887,78 @@
 			$legend.html(html);
 		}
 
+		syncAiDpiHint(idx) {
+			const $panel = $(`#mr-tee-field-panel-${idx}`);
+			const $hint = $panel.find('.mr-tee-ai-dpi-hint');
+			if (!$hint.length || this.getFieldType(idx) !== 'ai_image') return;
+
+			const aiState = (window.mrTeeAdminData && window.mrTeeAdminData.ai) || {};
+			const models = Array.isArray(aiState.models) ? aiState.models : [];
+			const selModelId = $panel.find('.mr-tee-field-ai-model').val() || aiState.defaultModelId || '';
+			const model = models.find(m => m && m.id === selModelId) || models[0] || null;
+			const upscale = $panel.find('.mr-tee-field-ai-upscale').is(':checked');
+			const coords = this.getFieldCurrentCoords(idx);
+
+			const rw = parseFloat($('#mr_tee_real_width').val()) || 30;
+			const rh = parseFloat($('#mr_tee_real_height').val()) || 40;
+			const unit = $('#mr_tee_print_unit').val() || 'cm';
+			const toInches = unit === 'mm' ? (1 / 25.4) : (unit === 'in' ? 1.0 : (1 / 2.54));
+			const boxInchesW = Math.max(0.5, (rw * ((parseFloat(coords.box_width) || 40) / 100)) * toInches);
+			const boxInchesH = Math.max(0.5, (rh * ((parseFloat(coords.box_height) || 30) / 100)) * toInches);
+
+			let estW = 1024;
+			let estH = 1024;
+			if (model) {
+				const q = String(model.quality || '').toLowerCase().trim();
+				const dimsStr = String(model.dimensions || '');
+				const pairs = [];
+				dimsStr.split(/[,;\n]+/).forEach((tok) => {
+					const m = tok.trim().match(/^(\d{3,4})\s*[xX×*:\-]\s*(\d{3,4})$/);
+					if (m) pairs.push([parseInt(m[1], 10), parseInt(m[2], 10)]);
+				});
+				const isLandscape = boxInchesW > boxInchesH * 1.08;
+				if (q === '4k') {
+					estW = isLandscape ? 4096 : 3584;
+					estH = isLandscape ? 3584 : 4096;
+				} else if (q === '2k') {
+					estW = isLandscape ? 2048 : 1792;
+					estH = isLandscape ? 1792 : 2048;
+				} else if (pairs.length) {
+					const targetRatio = boxInchesW / boxInchesH;
+					let best = pairs[0];
+					let bestDiff = Infinity;
+					pairs.forEach((p) => {
+						const diff = Math.abs(Math.log((p[0] / p[1]) / Math.max(0.1, targetRatio)));
+						if (diff < bestDiff) { bestDiff = diff; best = p; }
+					});
+					estW = best[0];
+					estH = best[1];
+				}
+			}
+			if (upscale) {
+				estW *= 2;
+				estH *= 2;
+			}
+
+			const effDpi = Math.round(Math.min(estW / boxInchesW, estH / boxInchesH));
+			if (effDpi >= 260) {
+				$hint
+					.removeClass('is-warn is-low')
+					.addClass('is-good')
+					.text(`✓ Netteté estimée dans cette zone : ~${effDpi} DPI (${estW}×${estH} px — idéal 300 DPI)`);
+			} else if (effDpi >= 150) {
+				$hint
+					.removeClass('is-good is-low')
+					.addClass('is-warn')
+					.text(`ℹ️ Netteté estimée : ~${effDpi} DPI (${estW}×${estH} px). Activez HD ×2 ou un modèle 2K pour du 300 DPI.`);
+			} else {
+				$hint
+					.removeClass('is-good is-warn')
+					.addClass('is-low')
+					.text(`⚠️ Netteté faible : ~${effDpi} DPI (${estW}×${estH} px). Activez HD ×2 ou choisissez un modèle 1K/2K.`);
+			}
+		}
+
 		bindAiFieldControls() {
 			const self = this;
 			const getIdx = ($el) => {
@@ -1873,6 +1966,27 @@
 				const idx = parseInt(raw, 10);
 				return Number.isNaN(idx) ? 0 : idx;
 			};
+
+			// Initial DPI hints for existing AI fields + re-sync on global AI state updates
+			$('.mr-tee-field-panel[data-field-type="ai_image"]').each(function() {
+				const i = parseInt($(this).attr('data-field-index'), 10);
+				if (!Number.isNaN(i)) self.syncAiDpiHint(i);
+			});
+			$(document).on('mrTeeAiStateUpdated', function() {
+				$('.mr-tee-field-panel[data-field-type="ai_image"]').each(function() {
+					const i = parseInt($(this).attr('data-field-index'), 10);
+					if (!Number.isNaN(i)) self.syncAiDpiHint(i);
+				});
+			});
+			$(document).on('change', '.mr-tee-field-ai-model, .mr-tee-field-ai-upscale', function() {
+				self.syncAiDpiHint(getIdx($(this)));
+			});
+			$(document).on('input change', '#mr_tee_real_width, #mr_tee_real_height, #mr_tee_print_unit', function() {
+				$('.mr-tee-field-panel[data-field-type="ai_image"]').each(function() {
+					const i = parseInt($(this).attr('data-field-index'), 10);
+					if (!Number.isNaN(i)) self.syncAiDpiHint(i);
+				});
+			});
 
 			// Toggle "Use Default Image as Reference #1"
 			$(document).on('change', '.mr-tee-field-ai-use-def-ref', function() {
@@ -1885,6 +1999,11 @@
 			$(document).on('click', '.mr-tee-btn-add-ai-ref', function(e) {
 				e.preventDefault();
 				const idx = getIdx($(this));
+				const existingRefs = self.getAiRefsArray(idx);
+				if (existingRefs.length >= 6) {
+					window.alert('Maximum 6 images de référence IA par champ.');
+					return;
+				}
 				if (typeof wp === 'undefined' || !wp.media) {
 					window.alert('Médiathèque WordPress indisponible sur cette page.');
 					return;
@@ -1902,10 +2021,27 @@
 					const url = (att && att.url) ? String(att.url) : '';
 					if (!url) return;
 					const refs = self.getAiRefsArray(idx);
+					if (refs.length >= 6) return;
 					refs.push({ id: parseInt(att.id, 10) || 0, url });
 					self.setAiRefsArray(idx, refs);
 				});
 				frame.open();
+			});
+
+			// Reorder hidden reference image (◀ / ▶)
+			$(document).on('click', '.mr-tee-ai-ref-move', function(e) {
+				e.preventDefault();
+				const idx = getIdx($(this));
+				const refIdx = parseInt($(this).attr('data-ref-index'), 10);
+				const dir = parseInt($(this).attr('data-dir'), 10);
+				if (Number.isNaN(refIdx) || !dir) return;
+				const refs = self.getAiRefsArray(idx);
+				const nextIdx = refIdx + dir;
+				if (nextIdx < 0 || nextIdx >= refs.length) return;
+				const tmp = refs[refIdx];
+				refs[refIdx] = refs[nextIdx];
+				refs[nextIdx] = tmp;
+				self.setAiRefsArray(idx, refs);
 			});
 
 			// Remove hidden reference image
@@ -1928,8 +2064,46 @@
 					.text(file ? `Photo prête : ${file.name}` : '');
 			});
 
+			// Apply successful Admin Test image directly as the field's Default Preview image
+			$(document).on('click', '.mr-tee-btn-ai-apply-test', function(e) {
+				e.preventDefault();
+				const idx = getIdx($(this));
+				const $panel = $(`#mr-tee-field-panel-${idx}`);
+				const fullUrl = $(this).attr('data-test-full-url') || '';
+				if (!fullUrl) return;
+				const el = document.getElementById(`mr-tee-box-svg-${idx}`);
+				if (el) {
+					delete el._adminTestPreviewUrl;
+					delete el._adminTestFullUrl;
+				}
+				$panel.find('.mr-tee-field-default-image-id').val('0');
+				$panel.find('.mr-tee-field-default-image-input').val(fullUrl);
+				self.syncDefaultImagePreviewUi(idx, fullUrl);
+				self.renderBoxPreview(idx);
+				self.markDirty();
+				$panel.find('.mr-tee-btn-ai-apply-test, .mr-tee-btn-ai-clear-test').hide();
+				$panel.find('.mr-tee-ai-admin-test-status')
+					.removeClass('is-error is-loading')
+					.addClass('is-ok')
+					.text('✓ Appliqué comme aperçu par défaut (pensez à enregistrer le produit).');
+			});
+
+			// Clear temporary Admin Test preview from stage box back to default_image
+			$(document).on('click', '.mr-tee-btn-ai-clear-test', function(e) {
+				e.preventDefault();
+				const idx = getIdx($(this));
+				const $panel = $(`#mr-tee-field-panel-${idx}`);
+				const el = document.getElementById(`mr-tee-box-svg-${idx}`);
+				if (el) {
+					delete el._adminTestPreviewUrl;
+					delete el._adminTestFullUrl;
+				}
+				$panel.find('.mr-tee-btn-ai-apply-test, .mr-tee-btn-ai-clear-test').hide();
+				self.renderBoxPreview(idx);
+			});
+
 			const compressAdminTestPhoto = (file) => new Promise((resolve) => {
-				if (!file || file.size <= 350 * 1024) {
+				if (!file || file.size <= 220 * 1024) {
 					resolve(file);
 					return;
 				}
@@ -1941,7 +2115,7 @@
 						const w = img.naturalWidth || img.width || 0;
 						const h = img.naturalHeight || img.height || 0;
 						if (!w || !h) { resolve(file); return; }
-						const scale = Math.min(1, 1280 / Math.max(w, h));
+						const scale = Math.min(1, 1024 / Math.max(w, h));
 						const dw = Math.max(1, Math.round(w * scale));
 						const dh = Math.max(1, Math.round(h * scale));
 						const c = document.createElement('canvas');
@@ -1949,13 +2123,24 @@
 						c.height = dh;
 						const ctx = c.getContext('2d');
 						if (!ctx) { resolve(file); return; }
-						const keepAlpha = (file.type === 'image/png' || file.type === 'image/webp');
+						const rawMime = (file.type || '').toLowerCase();
+						const keepAlpha = (rawMime === 'image/png' || rawMime === 'image/webp');
 						if (!keepAlpha) {
 							ctx.fillStyle = '#ffffff';
 							ctx.fillRect(0, 0, dw, dh);
+						} else {
+							ctx.clearRect(0, 0, dw, dh);
 						}
 						ctx.drawImage(img, 0, 0, dw, dh);
-						c.toBlob((blob) => resolve(blob && blob.size > 0 ? blob : file), keepAlpha ? 'image/webp' : 'image/jpeg', 0.86);
+						c.toBlob((blob) => {
+							if (blob && blob.size > 0) {
+								resolve(blob);
+							} else if (keepAlpha) {
+								c.toBlob((pngBlob) => resolve(pngBlob && pngBlob.size > 0 ? pngBlob : file), 'image/png');
+							} else {
+								resolve(file);
+							}
+						}, keepAlpha ? 'image/webp' : 'image/jpeg', keepAlpha ? 0.86 : 0.84);
 					} catch (_e) {
 						resolve(file);
 					}
@@ -1974,7 +2159,7 @@
 				});
 			};
 
-			// Run Live Admin Test Generation directly inside the Visual Placement Stage box (with async polling support)
+			// Run Live Admin Test Generation directly inside the Visual Placement Stage box (with Safari-safe async polling)
 			$(document).on('click', '.mr-tee-btn-ai-admin-test', async function(e) {
 				e.preventDefault();
 				const idx = getIdx($(this));
@@ -1988,7 +2173,8 @@
 				const ajaxUrl = self.toSameOriginPath(cfg.ajaxUrl || '/wp-admin/admin-ajax.php');
 
 				$btn.prop('disabled', true);
-				$status.removeClass('is-error is-ok').text('⏳ Génération test en cours...');
+				$row.find('.mr-tee-btn-ai-apply-test, .mr-tee-btn-ai-clear-test').hide();
+				$status.removeClass('is-error is-ok').addClass('is-loading').text('⏳ Génération test en cours...');
 
 				try {
 					const uploadBlob = testFile ? await compressAdminTestPhoto(testFile) : null;
@@ -2003,6 +2189,7 @@
 					fd.append('ai_prompt', $panel.find('.mr-tee-field-ai-prompt').val() || '');
 					fd.append('ai_size_mode', $panel.find('.mr-tee-field-ai-size-mode').val() || 'auto_box');
 					fd.append('ai_remove_bg', $panel.find('.mr-tee-field-ai-remove-bg').is(':checked') ? '1' : '0');
+					fd.append('ai_upscale', $panel.find('.mr-tee-field-ai-upscale').is(':checked') ? '1' : '0');
 					fd.append('ai_use_default_as_ref', $panel.find('.mr-tee-field-ai-use-def-ref').is(':checked') ? '1' : '0');
 					fd.append('default_image', ($panel.find('.mr-tee-field-default-image-input').val() || '').trim());
 					fd.append('default_image_id', $panel.find('.mr-tee-field-default-image-id').val() || '0');
@@ -2011,7 +2198,10 @@
 					fd.append('box_height', String(coords.box_height || 30));
 					fd.append('stage_ratio', String(self.getStageAspectRatio() || 1));
 					if (uploadBlob) {
-						fd.append('customer_image', uploadBlob, (testFile && testFile.name) || 'test.jpg');
+						const ext = uploadBlob.type === 'image/webp' ? 'webp' : (uploadBlob.type === 'image/png' ? 'png' : 'jpg');
+						const origBase = ((testFile && testFile.name) || 'test').replace(/\.[^.\/\\]+$/, '') || 'test';
+						const uploadName = (uploadBlob !== testFile) ? `${origBase}.${ext}` : ((testFile && testFile.name) || `test.${ext}`);
+						fd.append('customer_image', uploadBlob, uploadName);
 					}
 
 					let resultData = null;
@@ -2020,19 +2210,34 @@
 
 					try {
 						const resp = await fetch(ajaxUrl, { method: 'POST', body: fd, credentials: 'same-origin' });
-						const json = await resp.json();
-						if (json && json.success && json.data) {
-							if (json.data.status === 'completed' && json.data.url) {
-								resultData = json.data;
-							} else if (json.data.status === 'processing') {
-								if (json.data.task_uuid) pollUuid = String(json.data.task_uuid);
-								shouldPoll = true;
-							}
+						const contentType = (resp.headers && resp.headers.get('content-type') || '').toLowerCase();
+						let json = null;
+						let parseFailed = false;
+						if (!resp.ok && !contentType.includes('application/json') && (resp.status >= 500 || resp.status === 408 || resp.status === 524)) {
+							shouldPoll = true;
 						} else {
-							throw new Error((json && json.data && json.data.message) || 'Erreur lors du test IA.');
+							try {
+								json = await resp.json();
+							} catch (_parseErr) {
+								parseFailed = true;
+							}
+						}
+						if (parseFailed) {
+							shouldPoll = true;
+						} else if (!shouldPoll) {
+							if (json && json.success && json.data) {
+								if (json.data.status === 'completed' && json.data.url) {
+									resultData = json.data;
+								} else if (json.data.status === 'processing') {
+									if (json.data.task_uuid) pollUuid = String(json.data.task_uuid);
+									shouldPoll = true;
+								}
+							} else {
+								throw new Error((json && json.data && json.data.message) || 'Erreur lors du test IA.');
+							}
 						}
 					} catch (reqErr) {
-						if (reqErr && (reqErr.name === 'TypeError' || /json|unexpected token|504|502|524/i.test(String(reqErr.message || '')))) {
+						if (reqErr && (reqErr.name === 'TypeError' || reqErr.name === 'SyntaxError' || /json|unexpected token|504|502|524/i.test(String(reqErr.message || '')))) {
 							shouldPoll = true;
 						} else {
 							throw reqErr;
@@ -2040,27 +2245,28 @@
 					}
 
 					if (shouldPoll && !resultData) {
-						$status.removeClass('is-error is-ok').text('⏳ Finalisation de l\'image IA...');
-						for (let attempt = 0; attempt < 45; attempt++) {
-							await new Promise((r) => setTimeout(r, 2500));
+						$status.removeClass('is-error is-ok').addClass('is-loading').text('⏳ Finalisation de l\'image IA...');
+						const adminPollDelays = [900, 1300, 1800, 2200];
+						for (let attempt = 0; attempt < 50; attempt++) {
+							const delayMs = adminPollDelays[Math.min(attempt, adminPollDelays.length - 1)];
+							await new Promise((r) => setTimeout(r, delayMs));
 							const pfd = new FormData();
 							pfd.append('action', 'mr_tee_ai_poll');
 							pfd.append('nonce', cfg.nonce || '');
 							pfd.append('task_uuid', pollUuid);
+							let pjson = null;
 							try {
 								const presp = await fetch(ajaxUrl, { method: 'POST', body: pfd, credentials: 'same-origin' });
-								const pjson = await presp.json();
-								if (pjson && pjson.success && pjson.data && pjson.data.status === 'completed' && pjson.data.url) {
-									resultData = pjson.data;
-									break;
-								}
-								if (pjson && pjson.success === false && pjson.data && pjson.data.message) {
-									throw new Error(pjson.data.message);
-								}
-							} catch (pollErr) {
-								if (pollErr && pollErr.message && !/fetch|json|network/i.test(pollErr.message)) {
-									throw pollErr;
-								}
+								pjson = await presp.json();
+							} catch (_pollNetErr) {
+								continue;
+							}
+							if (pjson && pjson.success && pjson.data && pjson.data.status === 'completed' && pjson.data.url) {
+								resultData = pjson.data;
+								break;
+							}
+							if (pjson && pjson.success === false && pjson.data && pjson.data.message) {
+								throw new Error(pjson.data.message);
 							}
 						}
 					}
@@ -2072,18 +2278,20 @@
 					const liveIdx = parseInt($panel.attr('data-field-index'), 10);
 					const targetIdx = Number.isNaN(liveIdx) ? idx : liveIdx;
 					const previewUrl = resultData.preview_url || resultData.url;
+					const fullUrl = resultData.url;
 					const el = document.getElementById(`mr-tee-box-svg-${targetIdx}`);
-					const imgFit = $panel.find('.mr-tee-field-image-fit').val() === 'cover' ? 'cover' : 'contain';
 					if (el) {
-						el.innerHTML = `<img class="mr-tee-admin-box-img" src="${self.escapeXml(previewUrl)}" alt="" draggable="false" style="width:100%;height:100%;object-fit:${imgFit};display:block;pointer-events:none;user-select:none;" />`;
-						el._renderMode = 'img';
-						el._imgUrl = previewUrl;
-						el._imgFit = imgFit;
-						el._imgEl = el.querySelector('.mr-tee-admin-box-img');
+						el._adminTestPreviewUrl = previewUrl;
+						el._adminTestFullUrl = fullUrl;
+						self.renderBoxPreview(targetIdx);
 					}
-					$status.removeClass('is-error').addClass('is-ok').text('✓ Test réussi (affiché dans la zone) !');
+					const dimsInfo = (resultData.width && resultData.height) ? ` · ${resultData.width}×${resultData.height} px` : '';
+					const timeInfo = (resultData.elapsed_ms && Number(resultData.elapsed_ms) > 0) ? ` · ${(Number(resultData.elapsed_ms) / 1000).toFixed(1)}s` : '';
+					$row.find('.mr-tee-btn-ai-apply-test').attr('data-test-full-url', fullUrl).show();
+					$row.find('.mr-tee-btn-ai-clear-test').show();
+					$status.removeClass('is-error is-loading').addClass('is-ok').text(`✓ Test réussi${dimsInfo}${timeInfo} (affiché dans la zone) !`);
 				} catch (err) {
-					$status.removeClass('is-ok').addClass('is-error').text('✕ ' + ((err && err.message) || 'Erreur lors du test IA.'));
+					$status.removeClass('is-ok is-loading').addClass('is-error').text('✕ ' + ((err && err.message) || 'Erreur lors du test IA.'));
 				} finally {
 					$btn.prop('disabled', false);
 				}
@@ -2094,6 +2302,12 @@
 			const $panel = $(`#mr-tee-field-panel-${idx}`);
 			const $wrap = $panel.find('.mr-tee-default-img-preview-wrap');
 			const $clearBtn = $panel.find('.mr-tee-btn-clear-default-image');
+			const el = document.getElementById(`mr-tee-box-svg-${idx}`);
+			if (el && el._adminTestPreviewUrl) {
+				delete el._adminTestPreviewUrl;
+				delete el._adminTestFullUrl;
+				$panel.find('.mr-tee-btn-ai-apply-test, .mr-tee-btn-ai-clear-test').hide();
+			}
 			if (url) {
 				$wrap.html(`<img src="${this.escapeXml(url)}" alt="" class="mr-tee-default-img-preview" />`);
 				$clearBtn.show();
@@ -2192,6 +2406,7 @@
 				aiReferenceImages: this.getAiRefsArray(srcIdx),
 				aiSizeMode: $srcPanel.find('.mr-tee-field-ai-size-mode').val() === 'match_reference' ? 'match_reference' : 'auto_box',
 				aiRemoveBg: $srcPanel.find('.mr-tee-field-ai-remove-bg').is(':checked'),
+				aiUpscale: $srcPanel.find('.mr-tee-field-ai-upscale').is(':checked'),
 				aiButtonLabel: $srcPanel.find('.mr-tee-field-ai-btn-label').val() || 'Générer',
 			};
 
@@ -2272,9 +2487,11 @@
 			const aiRefs = (cloneSpec && Array.isArray(cloneSpec.aiReferenceImages)) ? cloneSpec.aiReferenceImages : [];
 			const aiSizeMode = (cloneSpec && cloneSpec.aiSizeMode === 'match_reference') ? 'match_reference' : 'auto_box';
 			const aiRemoveBg = cloneSpec ? Boolean(cloneSpec.aiRemoveBg) : false;
+			const aiUpscale = cloneSpec ? Boolean(cloneSpec.aiUpscale) : false;
 			const aiButtonLabel = (cloneSpec && cloneSpec.aiButtonLabel) ? cloneSpec.aiButtonLabel : 'Générer';
 			const aiState = (window.mrTeeAdminData && window.mrTeeAdminData.ai) || {};
 			const aiHasKey = Boolean(aiState.hasApiKey);
+			const canManageAi = Boolean(window.mrTeeAdminData && window.mrTeeAdminData.canManageAi);
 
 			const fontSelectOptions = this.generateFontSelectOptions(defaultFontId, allowedFonts);
 			const sideSelectOptions = this.generateSideSelectOptions(activeSideId);
@@ -2446,7 +2663,7 @@
 									<select id="mr_tee_field_ai_model_${newIdx}" name="mr_tee_config[text_lines][${newIdx}][ai_model]" class="mr-tee-field-ai-model" data-field-index="${newIdx}">
 										${aiModelSelectOptions}
 									</select>
-									<button type="button" class="button button-small mr-tee-btn-open-ai-manager-tab" title="Gérer la clé API et les modèles IA">✨ Gérer</button>
+									${canManageAi ? '<button type="button" class="button button-small mr-tee-btn-open-ai-manager-tab" title="Gérer la clé API et les modèles IA">✨ Gérer</button>' : ''}
 								</div>
 								${!aiHasKey ? '<p class="description mr-tee-ai-key-warn">⚠️ Aucune clé API Runware configurée. Ouvrez l\'onglet ✨ IA pour l\'ajouter.</p>' : ''}
 							</td>
@@ -2463,8 +2680,8 @@
 									<input type="hidden" name="mr_tee_config[text_lines][${newIdx}][ai_reference_images]" value="${aiRefsJsonAttr}" class="mr-tee-field-ai-refs-json" data-field-index="${newIdx}" />
 									<div class="mr-tee-ai-refs-strip" data-field-index="${newIdx}"></div>
 									<div class="mr-tee-ai-refs-actions">
-										<button type="button" class="button button-small mr-tee-btn-add-ai-ref" data-field-index="${newIdx}"><span aria-hidden="true">📁</span> + Référence IA</button>
-										<span class="description">Cachée au client.</span>
+										<button type="button" class="button button-small mr-tee-btn-add-ai-ref" data-field-index="${newIdx}" ${aiRefs.length >= 6 ? 'disabled' : ''}><span aria-hidden="true">📁</span> + Référence IA</button>
+										<span class="description mr-tee-ai-refs-count">${aiRefs.length}/6 · Cachée au client.</span>
 									</div>
 								</div>
 							</td>
@@ -2490,6 +2707,12 @@
 										<input type="checkbox" name="mr_tee_config[text_lines][${newIdx}][ai_remove_bg]" value="1" class="mr-tee-field-ai-remove-bg" data-field-index="${newIdx}" ${aiRemoveBg ? 'checked' : ''} />
 										Détourer automatiquement le fond (PNG transparent)
 									</label>
+									<label class="mr-tee-inline-check">
+										<input type="hidden" name="mr_tee_config[text_lines][${newIdx}][ai_upscale]" value="0" />
+										<input type="checkbox" name="mr_tee_config[text_lines][${newIdx}][ai_upscale]" value="1" class="mr-tee-field-ai-upscale" data-field-index="${newIdx}" ${aiUpscale ? 'checked' : ''} />
+										Améliorer la netteté HD ×2 (SwinIR — recommandé pour 300 DPI)
+									</label>
+									<div class="mr-tee-ai-dpi-hint" data-field-index="${newIdx}"></div>
 								</div>
 							</td>
 						</tr>
@@ -2503,6 +2726,8 @@
 										<input type="file" accept="image/png,image/jpeg,image/webp" class="screen-reader-text mr-tee-ai-admin-test-file" data-field-index="${newIdx}" />
 									</label>
 									<button type="button" class="button button-secondary button-small mr-tee-btn-ai-admin-test" data-field-index="${newIdx}"><span aria-hidden="true">✨</span> Tester la génération</button>
+									<button type="button" class="button button-primary button-small mr-tee-btn-ai-apply-test" data-field-index="${newIdx}" style="display:none;">✓ Utiliser comme aperçu par défaut</button>
+									<button type="button" class="button button-small mr-tee-btn-ai-clear-test" data-field-index="${newIdx}" style="display:none;" title="Revenir à l'aperçu par défaut dans la zone">↺</button>
 									<span class="mr-tee-ai-admin-test-status" aria-live="polite"></span>
 								</div>
 							</td>
@@ -2622,6 +2847,7 @@
 			if (isAiImage) {
 				this.renderAiRefsStrip(newIdx, aiRefs);
 				this.syncAiPromptLegend(newIdx);
+				this.syncAiDpiHint(newIdx);
 			}
 
 			$('.mr-tee-btn-delete-field').show();
@@ -2766,7 +2992,7 @@
 				$(this).find('.mr-tee-lbl-image-fit').attr('for', `mr_tee_field_image_fit_${i}`);
 				$(this).find('.mr-tee-field-ai-model').attr('id', `mr_tee_field_ai_model_${i}`).attr('name', `mr_tee_config[text_lines][${i}][ai_model]`).attr('data-field-index', i);
 				$(this).find('.mr-tee-lbl-ai-model').attr('for', `mr_tee_field_ai_model_${i}`);
-				$(this).find('.mr-tee-ai-refs-box, .mr-tee-ai-refs-strip, .mr-tee-btn-add-ai-ref, .mr-tee-ai-ref-remove, .mr-tee-ai-prompt-legend, .mr-tee-ai-admin-test-row, .mr-tee-ai-admin-test-file, .mr-tee-btn-ai-admin-test').attr('data-field-index', i);
+				$(this).find('.mr-tee-ai-refs-box, .mr-tee-ai-refs-strip, .mr-tee-btn-add-ai-ref, .mr-tee-ai-ref-move, .mr-tee-ai-ref-remove, .mr-tee-ai-prompt-legend, .mr-tee-ai-dpi-hint, .mr-tee-ai-admin-test-row, .mr-tee-ai-admin-test-file, .mr-tee-btn-ai-admin-test, .mr-tee-btn-ai-apply-test, .mr-tee-btn-ai-clear-test').attr('data-field-index', i);
 				$(this).find('input[type="hidden"][name*="[ai_use_default_as_ref]"]').attr('name', `mr_tee_config[text_lines][${i}][ai_use_default_as_ref]`);
 				$(this).find('.mr-tee-field-ai-use-def-ref').attr('name', `mr_tee_config[text_lines][${i}][ai_use_default_as_ref]`).attr('data-field-index', i);
 				$(this).find('.mr-tee-field-ai-refs-json').attr('name', `mr_tee_config[text_lines][${i}][ai_reference_images]`).attr('data-field-index', i);
@@ -2776,6 +3002,8 @@
 				$(this).find('.mr-tee-lbl-ai-size-mode').attr('for', `mr_tee_field_ai_size_mode_${i}`);
 				$(this).find('input[type="hidden"][name*="[ai_remove_bg]"]').attr('name', `mr_tee_config[text_lines][${i}][ai_remove_bg]`);
 				$(this).find('.mr-tee-field-ai-remove-bg').attr('name', `mr_tee_config[text_lines][${i}][ai_remove_bg]`).attr('data-field-index', i);
+				$(this).find('input[type="hidden"][name*="[ai_upscale]"]').attr('name', `mr_tee_config[text_lines][${i}][ai_upscale]`);
+				$(this).find('.mr-tee-field-ai-upscale').attr('name', `mr_tee_config[text_lines][${i}][ai_upscale]`).attr('data-field-index', i);
 				$(this).find('.mr-tee-field-ai-btn-label').attr('id', `mr_tee_field_ai_btn_label_${i}`).attr('name', `mr_tee_config[text_lines][${i}][ai_button_label]`).attr('data-field-index', i);
 				$(this).find('.mr-tee-lbl-ai-btn-label').attr('for', `mr_tee_field_ai_btn_label_${i}`);
 				$(this).find('.mr-tee-field-text-input').attr('id', `mr_tee_field_text_${i}`).attr('name', `mr_tee_config[text_lines][${i}][default_text]`).attr('data-field-index', i);
@@ -3039,8 +3267,13 @@
 			const fieldType = this.getFieldType(idx);
 			if (this.isImageLikeType(fieldType)) {
 				const rawImgUrl = ($(`[name="mr_tee_config[text_lines][${idx}][default_image]"]`).val() || '').trim();
-				const imgUrl = this.normalizeAdminAssetUrl(rawImgUrl);
+				const effectiveUrl = (fieldType === 'ai_image' && el._adminTestPreviewUrl) ? el._adminTestPreviewUrl : rawImgUrl;
+				const imgUrl = this.normalizeAdminAssetUrl(effectiveUrl);
 				const imgFit = $(`[name="mr_tee_config[text_lines][${idx}][image_fit]"]`).val() === 'cover' ? 'cover' : 'contain';
+
+				if (fieldType === 'ai_image') {
+					this.syncAiDpiHint(idx);
+				}
 
 				if (!imgUrl) {
 					const emptyMode = fieldType === 'ai_image' ? 'ai-img-empty' : 'img-empty';
@@ -3673,9 +3906,11 @@
 			const pluginPath = this.toSameOriginPath(window.mrTeeAdminData.pluginUrl || '/wp-content/plugins/mr_tee_editor/');
 			const normPluginPath = pluginPath.endsWith('/') ? pluginPath : `${pluginPath}/`;
 			const manifestUrl = this.toSameOriginPath(def.manifest_url || `${normPluginPath}assets/fonts/cache/${fontId}/manifest.json`);
+			const manifestBase = manifestUrl ? manifestUrl.replace(/[?#].*$/, '').replace(/[^/]+$/, '') : '';
 
 			const hydrate = (manifest) => {
-				const base = this.toSameOriginPath(manifest.base || `${normPluginPath}assets/fonts/cache/${fontId}/`);
+				const rawBase = this.toSameOriginPath(manifest.base || manifestBase || `${normPluginPath}assets/fonts/cache/${fontId}/`);
+				const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 				const ver = manifest.v || '';
 				const previewUrls = {};
 				for (const [k, img] of Object.entries(manifest.images || {})) {

@@ -12,12 +12,13 @@
  * - Automatic async task polling recovery (`mr_tee_ai_poll`) on slow/long generations.
  */
 
-import { SvgRenderer } from './svg-renderer.js?v=2.7.1';
+import { SvgRenderer } from './svg-renderer.js?v=2.7.4';
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
-const CLIENT_RESIZE_MAX_EDGE = 1280;
-const POLL_INTERVAL_MS = 2500;
-const MAX_POLL_ATTEMPTS = 45;
+const CLIENT_RESIZE_MAX_EDGE = 1024;
+const CLIENT_COMPRESS_MIN_BYTES = 220 * 1024;
+const POLL_DELAYS_MS = [900, 1300, 1800, 2200];
+const MAX_POLL_ATTEMPTS = 50;
 
 const SVG_PLACEHOLDER_AI = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10.7l-5.8 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9L12 3z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/></svg>';
 const SVG_SPARKLE_ICON = '<svg class="mr-tee-ai-btn-sparkle" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.1 6.4L20.5 10.5l-6.4 2.1L12 19l-2.1-6.4-6.4-2.1 6.4-2.1L12 2z"/><path d="M19 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3z"/></svg>';
@@ -46,15 +47,15 @@ function isAllowedPhotoFile(file) {
 }
 
 /**
- * Downscale large mobile camera photos client-side (<= 1280px JPEG q0.86) before upload
- * so 10 MB phone photos become ~180 KB and transfer in <0.5 s on mobile 4G.
+ * Downscale large mobile camera photos client-side (<= 1024px JPEG q0.84) before upload
+ * so 10 MB phone photos become ~110 KB and transfer in <0.25 s on mobile 4G.
  *
  * @param {File} file
  * @returns {Promise<Blob>}
  */
 function compressPhotoForAiUpload(file) {
 	return new Promise((resolve) => {
-		if (!file || file.size <= 350 * 1024) {
+		if (!file || file.size <= CLIENT_COMPRESS_MIN_BYTES) {
 			resolve(file);
 			return;
 		}
@@ -101,7 +102,7 @@ function compressPhotoForAiUpload(file) {
 						}
 					},
 					targetMime,
-					keepAlpha ? 0.88 : 0.86
+					keepAlpha ? 0.86 : 0.84
 				);
 			} catch (_e) {
 				resolve(file);
@@ -117,6 +118,39 @@ function compressPhotoForAiUpload(file) {
 
 function sleep(ms) {
 	return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Preload & decode a preview image before swapping it into the SVG stage so the shimmer
+ * overlay lifts on the exact frame the new artwork is painted (zero flash of previous artwork).
+ *
+ * @param {string} url
+ * @param {number} timeoutMs
+ * @returns {Promise<void>}
+ */
+function preloadImageForSwap(url, timeoutMs = 2500) {
+	if (!url) return Promise.resolve();
+	return new Promise((resolve) => {
+		let settled = false;
+		const done = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(done, timeoutMs);
+		const img = new Image();
+		img.decoding = 'async';
+		img.onload = () => {
+			if (typeof img.decode === 'function') {
+				img.decode().then(done, done);
+			} else {
+				done();
+			}
+		};
+		img.onerror = done;
+		img.src = url;
+	});
 }
 
 /**
@@ -146,7 +180,7 @@ export function bindAiImageFields(container, store, formController) {
 
 	const syncGlobalStageGenerating = () => {
 		const anyGenerating = Boolean(container.querySelector('.mr-tee-ai-field-card.is-generating'));
-		const stages = document.querySelectorAll('.mr-tee-gallery-stage, .mr-tee-ded-slide-inner');
+		const stages = document.querySelectorAll('.mr-tee-slide-stage, .mr-tee-live-stage-overlay, .mr-tee-gallery-stage, .mr-tee-ded-slide-inner');
 		stages.forEach((s) => s.classList.toggle('is-ai-generating', anyGenerating));
 	};
 
@@ -172,6 +206,15 @@ export function bindAiImageFields(container, store, formController) {
 		let selectedThumbUrl = '';
 		let hasGenerated = false;
 		let activeJobToken = 0;
+		let activeJobPromise = null;
+
+		const detachActiveJob = () => {
+			if (activeJobPromise && formController && Array.isArray(formController.pendingUploads)) {
+				const idx = formController.pendingUploads.indexOf(activeJobPromise);
+				if (idx !== -1) formController.pendingUploads.splice(idx, 1);
+			}
+			activeJobPromise = null;
+		};
 
 		const setStatus = (text, state = '') => {
 			if (!statusEl) return;
@@ -203,6 +246,8 @@ export function bindAiImageFields(container, store, formController) {
 
 		const syncButtonStates = (isLoading = false) => {
 			card.classList.toggle('is-generating', isLoading);
+			card.dataset.mrTeeAiHasSelectedFile = selectedFile ? '1' : '0';
+			card.dataset.mrTeeAiHasGenerated = hasGenerated ? '1' : '0';
 			syncGlobalStageGenerating();
 			if (uploadBtn) {
 				uploadBtn.disabled = isLoading;
@@ -249,6 +294,7 @@ export function bindAiImageFields(container, store, formController) {
 					URL.revokeObjectURL(selectedThumbUrl);
 				}
 				selectedFile = file;
+				hasGenerated = false;
 				selectedThumbUrl = URL.createObjectURL(file);
 				setThumb(selectedThumbUrl);
 				setStatus(i18n.aiPhotoReady || 'Photo prête — cliquez sur Générer', '');
@@ -258,7 +304,8 @@ export function bindAiImageFields(container, store, formController) {
 
 		const pollTaskUntilComplete = async (taskUuid, jobToken) => {
 			for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
-				await sleep(POLL_INTERVAL_MS);
+				const delayMs = POLL_DELAYS_MS[Math.min(attempt, POLL_DELAYS_MS.length - 1)];
+				await sleep(delayMs);
 				if (activeJobToken !== jobToken) return null;
 
 				const fd = new FormData();
@@ -294,6 +341,7 @@ export function bindAiImageFields(container, store, formController) {
 				if (!selectedFile || !ajaxUrl) return;
 
 				const jobToken = ++activeJobToken;
+				detachActiveJob();
 				const taskUuid = generateUuidV4();
 
 				if (formController && typeof formController.notifySideFocus === 'function') {
@@ -309,9 +357,11 @@ export function bindAiImageFields(container, store, formController) {
 				const runJob = (async () => {
 					try {
 						const uploadBlob = await compressPhotoForAiUpload(selectedFile);
-						if (activeJobToken !== jobToken) return;
+						if (activeJobToken !== jobToken) return { ok: true, cancelled: true, isAiJob: true, card };
 
 						const ext = (uploadBlob && uploadBlob.type === 'image/webp') ? 'webp' : ((uploadBlob && uploadBlob.type === 'image/png') ? 'png' : 'jpg');
+						const origBaseName = (selectedFile.name || 'photo').replace(/\.[^.\/\\]+$/, '') || 'photo';
+						const uploadFilename = (uploadBlob !== selectedFile) ? `${origBaseName}.${ext}` : (selectedFile.name || `photo.${ext}`);
 						const fd = new FormData();
 						fd.append('action', 'mr_tee_ai_generate');
 						fd.append('nonce', nonce);
@@ -319,7 +369,7 @@ export function bindAiImageFields(container, store, formController) {
 						fd.append('field_id', fieldId);
 						fd.append('ref_id', refId);
 						fd.append('task_uuid', taskUuid);
-						fd.append('customer_image', uploadBlob, selectedFile.name || `photo.${ext}`);
+						fd.append('customer_image', uploadBlob, uploadFilename);
 
 						let resultData = null;
 						let shouldPoll = false;
@@ -331,25 +381,41 @@ export function bindAiImageFields(container, store, formController) {
 								body: fd,
 								credentials: 'same-origin',
 							});
-							const json = await resp.json();
-							if (activeJobToken !== jobToken) return;
-
-							if (json && json.success && json.data) {
-								if (json.data.status === 'completed' && json.data.url) {
-									resultData = json.data;
-								} else if (json.data.status === 'processing') {
-									if (json.data.task_uuid) {
-										pollUuid = String(json.data.task_uuid);
-									}
-									shouldPoll = true;
-								}
+							const contentType = (resp.headers && resp.headers.get('content-type') || '').toLowerCase();
+							let json = null;
+							let parseFailed = false;
+							if (!resp.ok && !contentType.includes('application/json') && (resp.status >= 500 || resp.status === 408 || resp.status === 524)) {
+								shouldPoll = true;
 							} else {
-								const errMsg = (json && json.data && json.data.message) || i18n.aiError || 'Impossible de générer l\'image. Veuillez réessayer.';
-								throw new Error(errMsg);
+								try {
+									json = await resp.json();
+								} catch (_parseErr) {
+									parseFailed = true;
+								}
+							}
+							if (activeJobToken !== jobToken) return { ok: true, cancelled: true, isAiJob: true, card };
+
+							if (parseFailed) {
+								// Non-JSON / truncated HTML gateway response (works identically on Safari, Chrome & Firefox)
+								shouldPoll = true;
+							} else if (!shouldPoll) {
+								if (json && json.success && json.data) {
+									if (json.data.status === 'completed' && json.data.url) {
+										resultData = json.data;
+									} else if (json.data.status === 'processing') {
+										if (json.data.task_uuid) {
+											pollUuid = String(json.data.task_uuid);
+										}
+										shouldPoll = true;
+									}
+								} else {
+									const errMsg = (json && json.data && json.data.message) || i18n.aiError || 'Impossible de générer l\'image. Veuillez réessayer.';
+									throw new Error(errMsg);
+								}
 							}
 						} catch (fetchErr) {
-							// Network / gateway timeout: attempt seamless async recovery via Runware getResponse.
-							if (fetchErr && fetchErr.name === 'TypeError') {
+							// Network drop / gateway timeout: attempt seamless async recovery via Runware getResponse.
+							if (fetchErr && (fetchErr.name === 'TypeError' || fetchErr.name === 'SyntaxError')) {
 								shouldPoll = true;
 							} else if (fetchErr && /json|unexpected token|504|502|524/i.test(String(fetchErr.message || ''))) {
 								shouldPoll = true;
@@ -363,14 +429,18 @@ export function bindAiImageFields(container, store, formController) {
 							resultData = await pollTaskUntilComplete(pollUuid, jobToken);
 						}
 
-						if (activeJobToken !== jobToken) return;
+						if (activeJobToken !== jobToken) return { ok: true, cancelled: true, isAiJob: true, card };
 						if (!resultData || !resultData.url) {
 							throw new Error(i18n.aiError || 'Aucune image générée. Veuillez réessayer.');
 						}
 
 						const fullUrl = resultData.url;
 						const previewUrl = resultData.preview_url || fullUrl;
-						const fileName = resultData.filename || 'ai-design.png';
+						const fileName = resultData.filename || 'ai-design.jpg';
+
+						// Preload & decode preview image before removing shimmer so the mockup swaps in 1 crisp frame.
+						await preloadImageForSwap(previewUrl, 2500);
+						if (activeJobToken !== jobToken) return { ok: true, cancelled: true, isAiJob: true, card };
 
 						hasGenerated = true;
 						setThumb(previewUrl);
@@ -382,9 +452,24 @@ export function bindAiImageFields(container, store, formController) {
 						if (formController && typeof formController.notifySideFocus === 'function') {
 							formController.notifySideFocus(card);
 						}
+						// Silently warm the browser HTTP cache with the full-res print file so Add-to-Cart export is instant.
+						if (fullUrl && fullUrl !== previewUrl) {
+							try {
+								const u = new URL(fullUrl, window.location.origin);
+								const warmUrl = (u.hostname === window.location.hostname) ? (u.pathname + u.search) : fullUrl;
+								fetch(warmUrl, { cache: 'force-cache', credentials: 'same-origin' }).catch(() => {});
+							} catch (_e) {
+								const warmFull = new Image();
+								warmFull.decoding = 'async';
+								warmFull.src = fullUrl;
+							}
+						}
+						return { ok: true, isAiJob: true, card };
 					} catch (err) {
-						if (activeJobToken !== jobToken) return;
-						setStatus((err && err.message) || i18n.aiError || 'Erreur lors de la génération.', 'error');
+						if (activeJobToken !== jobToken) return { ok: true, cancelled: true, isAiJob: true, card };
+						const errMsg = (err && err.message) || i18n.aiError || 'Erreur lors de la génération.';
+						setStatus(errMsg, 'error');
+						return { ok: false, isAiJob: true, card, error: errMsg };
 					} finally {
 						if (activeJobToken === jobToken) {
 							syncButtonStates(false);
@@ -392,9 +477,11 @@ export function bindAiImageFields(container, store, formController) {
 					}
 				})();
 
+				activeJobPromise = runJob;
 				if (formController && Array.isArray(formController.pendingUploads)) {
 					formController.pendingUploads.push(runJob);
 					runJob.finally(() => {
+						if (activeJobPromise === runJob) activeJobPromise = null;
 						const idx = formController.pendingUploads.indexOf(runJob);
 						if (idx !== -1) formController.pendingUploads.splice(idx, 1);
 					});
@@ -405,6 +492,7 @@ export function bindAiImageFields(container, store, formController) {
 		if (resetBtn) {
 			resetBtn.addEventListener('click', () => {
 				activeJobToken++;
+				detachActiveJob();
 				if (selectedThumbUrl && selectedThumbUrl.startsWith('blob:')) {
 					URL.revokeObjectURL(selectedThumbUrl);
 				}

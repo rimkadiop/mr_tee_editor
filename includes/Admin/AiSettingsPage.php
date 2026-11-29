@@ -91,7 +91,7 @@ class AiSettingsPage {
 	 * Render the standalone WP Admin General AI Manager page.
 	 */
 	public static function render_page() {
-		if ( ! current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'edit_products' ) ) {
+		if ( ! current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'Permissions insuffisantes.', 'mr-tee-editor' ) );
 		}
 		?>
@@ -120,13 +120,14 @@ class AiSettingsPage {
 	 * @param string $context 'page' | 'metabox'.
 	 */
 	public static function render_manager_panel( $context = 'metabox' ) {
-		$settings       = AiRegistry::get_settings();
-		$has_key        = AiRegistry::has_api_key();
-		$masked_key     = AiRegistry::get_masked_api_key();
-		$models         = AiRegistry::get_models();
-		$default_id     = AiRegistry::get_default_model_id();
-		$cleanup_days   = ! empty( $settings['cleanup_days'] ) ? (int) $settings['cleanup_days'] : 14;
-		$page_url       = admin_url( ( class_exists( 'WooCommerce' ) ? 'admin.php' : 'options-general.php' ) . '?page=' . self::MENU_SLUG );
+		$settings            = AiRegistry::get_settings();
+		$has_key             = AiRegistry::has_api_key();
+		$masked_key          = AiRegistry::get_masked_api_key();
+		$models              = AiRegistry::get_models();
+		$default_id          = AiRegistry::get_default_model_id();
+		$cleanup_days        = ! empty( $settings['cleanup_days'] ) ? (int) $settings['cleanup_days'] : 14;
+		$rate_limit_per_hour = isset( $settings['rate_limit_per_hour'] ) ? (int) $settings['rate_limit_per_hour'] : 15;
+		$page_url            = admin_url( ( class_exists( 'WooCommerce' ) ? 'admin.php' : 'options-general.php' ) . '?page=' . self::MENU_SLUG );
 		?>
 		<div class="mr-tee-ai-manager-panel" data-ai-context="<?php echo esc_attr( $context ); ?>">
 			<!-- 1. Runware API Credentials & Global Defaults Card -->
@@ -175,6 +176,14 @@ class AiSettingsPage {
 							<button type="button" class="button button-secondary mr-tee-ai-btn-test-key">
 								<span aria-hidden="true">⚡</span> <?php esc_html_e( 'Tester la connexion', 'mr-tee-editor' ); ?>
 							</button>
+							<button
+								type="button"
+								class="button button-secondary mr-tee-ai-btn-clear-key"
+								title="<?php esc_attr_e( 'Supprimer la clé API Runware enregistrée', 'mr-tee-editor' ); ?>"
+								<?php echo $has_key ? '' : 'style="display:none;"'; ?>
+							>
+								<?php esc_html_e( 'Retirer la clé', 'mr-tee-editor' ); ?>
+							</button>
 						</div>
 					</div>
 
@@ -189,6 +198,21 @@ class AiSettingsPage {
 								</option>
 							<?php endforeach; ?>
 						</select>
+					</div>
+
+					<div class="mr-tee-ai-input-col mr-tee-ai-input-col-narrow">
+						<label class="mr-tee-ai-field-label" for="mr_tee_ai_rate_limit_<?php echo esc_attr( $context ); ?>">
+							<?php esc_html_e( 'Max / heure / visiteur', 'mr-tee-editor' ); ?>
+						</label>
+						<input
+							type="number"
+							min="0"
+							max="500"
+							id="mr_tee_ai_rate_limit_<?php echo esc_attr( $context ); ?>"
+							class="small-text mr-tee-ai-rate-limit-input"
+							value="<?php echo esc_attr( $rate_limit_per_hour ); ?>"
+							title="<?php esc_attr_e( 'Nombre maximal de générations IA par visiteur et par heure (0 = illimité). Les administrateurs ne sont pas limités.', 'mr-tee-editor' ); ?>"
+						/>
 					</div>
 
 					<div class="mr-tee-ai-input-col mr-tee-ai-input-col-narrow">

@@ -93,6 +93,7 @@ class SceneGraphSchema {
 			'ai_model',
 			'ai_size_mode',
 			'ai_remove_bg',
+			'ai_upscale',
 		);
 		foreach ( $config['text_lines'] as $i => $line ) {
 			if ( ! is_array( $line ) ) {
@@ -958,6 +959,7 @@ class SceneGraphSchema {
 					$def_line['ai_reference_images']   = array();
 					$def_line['ai_size_mode']          = 'auto_box';
 					$def_line['ai_remove_bg']          = false;
+					$def_line['ai_upscale']            = false;
 					$def_line['ai_button_label']       = __( 'Générer', 'mr-tee-editor' );
 				}
 			} else {
@@ -1023,6 +1025,7 @@ class SceneGraphSchema {
 					$merged['ai_use_default_as_ref'] = isset( $merged['ai_use_default_as_ref'] ) ? (bool) $merged['ai_use_default_as_ref'] : false;
 					$merged['ai_size_mode']          = ( isset( $merged['ai_size_mode'] ) && 'match_reference' === $merged['ai_size_mode'] ) ? 'match_reference' : 'auto_box';
 					$merged['ai_remove_bg']          = ! empty( $merged['ai_remove_bg'] );
+					$merged['ai_upscale']            = ! empty( $merged['ai_upscale'] );
 					$btn_lbl                         = isset( $merged['ai_button_label'] ) ? trim( sanitize_text_field( (string) $merged['ai_button_label'] ) ) : '';
 					$merged['ai_button_label']       = '' !== $btn_lbl ? $btn_lbl : __( 'Générer', 'mr-tee-editor' );
 
@@ -1057,6 +1060,7 @@ class SceneGraphSchema {
 						$merged['ai_reference_images'],
 						$merged['ai_size_mode'],
 						$merged['ai_remove_bg'],
+						$merged['ai_upscale'],
 						$merged['ai_button_label']
 					);
 				}
@@ -1074,6 +1078,7 @@ class SceneGraphSchema {
 					$merged['ai_reference_images'],
 					$merged['ai_size_mode'],
 					$merged['ai_remove_bg'],
+					$merged['ai_upscale'],
 					$merged['ai_button_label']
 				);
 				$line_font = ! empty( $merged['font'] ) ? sanitize_key( $merged['font'] ) : '';

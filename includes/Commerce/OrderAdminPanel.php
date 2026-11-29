@@ -353,29 +353,31 @@ class OrderAdminPanel {
 		$primary_id   = ! empty( $print_sides[0]['id'] ) ? (string) $print_sides[0]['id'] : 'front';
 		$active_sides = array( $primary_id => true );
 
-		// Mark any secondary side referenced by a non-empty text or image field.
-		if ( ! empty( $payload['text_lines'] ) && is_array( $payload['text_lines'] ) ) {
-			foreach ( $payload['text_lines'] as $line ) {
-				if ( ! is_array( $line ) ) {
-					continue;
-				}
-				$sid      = ! empty( $line['sideId'] ) ? (string) $line['sideId'] : ( ! empty( $line['side_id'] ) ? (string) $line['side_id'] : $primary_id );
-				$is_image = isset( $line['fieldType'] ) && in_array( $line['fieldType'], array( 'image', 'ai_image' ), true );
-				if ( $is_image ) {
-					if ( ! empty( $line['imageUrl'] ) ) {
-						$active_sides[ $sid ] = true;
-					}
-				} else {
-					$val = isset( $line['value'] ) ? (string) $line['value'] : '';
-					if ( '' !== trim( $val ) ) {
-						$active_sides[ $sid ] = true;
-					}
+		// Map each print side to its reference view ID (first 'full' view, else first view for that side).
+		$ref_view_by_side = array();
+		$preview_views    = ( ! empty( $payload['preview_views'] ) && is_array( $payload['preview_views'] ) )
+			? $payload['preview_views']
+			: array();
+		foreach ( $preview_views as $pv ) {
+			if ( ! is_array( $pv ) || empty( $pv['id'] ) ) {
+				continue;
+			}
+			$v_side = ! empty( $pv['side_id'] ) ? (string) $pv['side_id'] : $primary_id;
+			$v_role = ! empty( $pv['view_role'] ) ? (string) $pv['view_role'] : '';
+			if ( ! isset( $ref_view_by_side[ $v_side ] ) || 'full' === $v_role ) {
+				if ( ! isset( $ref_view_by_side[ $v_side ] ) || ! $ref_view_by_side[ $v_side ]['is_full'] ) {
+					$ref_view_by_side[ $v_side ] = array(
+						'id'      => (string) $pv['id'],
+						'is_full' => ( 'full' === $v_role ),
+					);
 				}
 			}
 		}
 
-		// Also inspect scene-graph layers (e.g., PATH cliparts or reference-only nodes on secondary sides).
-		if ( ! empty( $payload['perso_visual']['layers'] ) && is_array( $payload['perso_visual']['layers'] ) ) {
+		$has_scene_layers = ( ! empty( $payload['perso_visual']['layers'] ) && is_array( $payload['perso_visual']['layers'] ) );
+
+		// Inspect scene-graph layers honoring VISIBILITY references and per-view hidden flags (1:1 parity with mr-tee-admin-order-export.js).
+		if ( $has_scene_layers ) {
 			$ref_map  = array();
 			$refs_raw = ( ! empty( $payload['perso_visual']['references'] ) && is_array( $payload['perso_visual']['references'] ) )
 				? $payload['perso_visual']['references']
@@ -395,24 +397,66 @@ class OrderAdminPanel {
 			};
 			$index_refs( $refs_raw );
 
-			$walk_layers = static function ( $nodes, $inherited_side = null ) use ( &$walk_layers, &$active_sides, $ref_map, $primary_id ) {
+			// Map reference IDs to side_id from payload text_lines (matches hydrateLayerSideMetadata).
+			$ref_side_map = array();
+			if ( ! empty( $payload['text_lines'] ) && is_array( $payload['text_lines'] ) ) {
+				foreach ( $payload['text_lines'] as $line ) {
+					if ( ! is_array( $line ) ) {
+						continue;
+					}
+					$l_sid = ! empty( $line['sideId'] ) ? (string) $line['sideId'] : ( ! empty( $line['side_id'] ) ? (string) $line['side_id'] : '' );
+					$l_ref = ! empty( $line['refId'] ) ? (string) $line['refId'] : ( ! empty( $line['ref_id'] ) ? (string) $line['ref_id'] : '' );
+					if ( '' !== $l_ref && '' !== $l_sid ) {
+						$ref_side_map[ $l_ref ] = $l_sid;
+					}
+				}
+			}
+
+			$walk_layers = static function ( $nodes, $inherited_side = null ) use ( &$walk_layers, &$active_sides, $ref_map, $ref_side_map, $ref_view_by_side, $primary_id ) {
 				foreach ( $nodes as $node ) {
 					if ( ! is_array( $node ) || ! empty( $node['hide'] ) ) {
 						continue;
 					}
-					$n_side = ! empty( $node['side_id'] )
+					// Resolve VISIBILITY reference binding identically to SceneGraphEngine.getLayersMergedWithRefs().
+					if ( ! empty( $node['visibility']['reference'] ) ) {
+						$vis_key = (string) $node['visibility']['reference'];
+						if ( isset( $ref_map[ $vis_key ] ) && is_array( $ref_map[ $vis_key ] ) ) {
+							$vis_ref = $ref_map[ $vis_key ];
+							if ( array_key_exists( 'visible', $vis_ref ) && ! $vis_ref['visible'] ) {
+								continue;
+							}
+							if ( array_key_exists( 'value', $vis_ref ) && ! $vis_ref['value'] ) {
+								continue;
+							}
+						}
+					}
+
+					$node_ref_id = ! empty( $node['reference'] ) ? (string) $node['reference'] : '';
+					$n_side      = ! empty( $node['side_id'] )
 						? (string) $node['side_id']
-						: ( ! empty( $node['sideId'] ) ? (string) $node['sideId'] : $inherited_side );
-					$type   = isset( $node['type'] ) ? (string) $node['type'] : '';
+						: ( ! empty( $node['sideId'] ) ? (string) $node['sideId'] : ( ( '' !== $node_ref_id && isset( $ref_side_map[ $node_ref_id ] ) ) ? $ref_side_map[ $node_ref_id ] : $inherited_side ) );
+					$eff_side    = $n_side ? $n_side : $primary_id;
+
+					// Respect per-view hidden placement on the side's reference view.
+					if ( ! empty( $node['placements'] ) && is_array( $node['placements'] ) && isset( $ref_view_by_side[ $eff_side ]['id'] ) ) {
+						$rv_id = $ref_view_by_side[ $eff_side ]['id'];
+						if ( isset( $node['placements'][ $rv_id ] ) && is_array( $node['placements'][ $rv_id ] ) ) {
+							$vp = $node['placements'][ $rv_id ];
+							if ( ! empty( $vp['hidden'] ) || ( array_key_exists( 'visible', $vp ) && false === $vp['visible'] ) ) {
+								continue;
+							}
+						}
+					}
+
+					$type = isset( $node['type'] ) ? (string) $node['type'] : '';
 					if ( 'GROUP' === $type || 'MASK' === $type ) {
 						if ( ! empty( $node['items'] ) && is_array( $node['items'] ) ) {
 							$walk_layers( $node['items'], $n_side );
 						}
 						continue;
 					}
-					$eff_side = $n_side ? $n_side : $primary_id;
-					$ref      = ( ! empty( $node['reference'] ) && isset( $ref_map[ (string) $node['reference'] ] ) )
-						? $ref_map[ (string) $node['reference'] ]
+					$ref = ( '' !== $node_ref_id && isset( $ref_map[ $node_ref_id ] ) )
+						? $ref_map[ $node_ref_id ]
 						: null;
 					if ( 'TEXT' === $type ) {
 						$val = ( $ref && isset( $ref['value'] ) ) ? (string) $ref['value'] : ( isset( $node['value'] ) ? (string) $node['value'] : ( isset( $node['text'] ) ? (string) $node['text'] : '' ) );
@@ -430,6 +474,25 @@ class OrderAdminPanel {
 				}
 			};
 			$walk_layers( $payload['perso_visual']['layers'], null );
+		} elseif ( ! empty( $payload['text_lines'] ) && is_array( $payload['text_lines'] ) ) {
+			// Legacy fallback when no compiled scene-graph layers exist on the payload.
+			foreach ( $payload['text_lines'] as $line ) {
+				if ( ! is_array( $line ) ) {
+					continue;
+				}
+				$sid      = ! empty( $line['sideId'] ) ? (string) $line['sideId'] : ( ! empty( $line['side_id'] ) ? (string) $line['side_id'] : $primary_id );
+				$is_image = isset( $line['fieldType'] ) && in_array( $line['fieldType'], array( 'image', 'ai_image' ), true );
+				if ( $is_image ) {
+					if ( ! empty( $line['imageUrl'] ) ) {
+						$active_sides[ $sid ] = true;
+					}
+				} else {
+					$val = isset( $line['value'] ) ? (string) $line['value'] : '';
+					if ( '' !== trim( $val ) ) {
+						$active_sides[ $sid ] = true;
+					}
+				}
+			}
 		}
 
 		$ordered = array();

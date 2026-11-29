@@ -529,7 +529,7 @@ export class StateStore {
 				const fileName = (fileProp && fileProp.value) ? fileProp.value : '';
 				const customLabel = fieldType === 'ai_image' ? 'Image IA générée' : 'Image personnalisée';
 				const displaySummary = isEdited
-					? (fileName ? `${customLabel} (${fileName})` : customLabel)
+					? ((fieldType !== 'ai_image' && fileName) ? `${customLabel} (${fileName})` : customLabel)
 					: (imageUrl ? 'Image par défaut' : '');
 				return {
 					id: line.id,

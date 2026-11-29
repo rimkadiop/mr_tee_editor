@@ -11,4 +11,10 @@ assets/fonts/cache/*/p/
 assets/fonts/cache/*/f/
 assets/fonts/cache/*/.build.lock
 assets/fonts/cache/*/*.tmp
+assets/fonts/cache/brainzoo.json
+assets/fonts/cache/jellyjam.json
+assets/fonts/cache/lovespink_black.json
+assets/fonts/cache/partyboy.json
+assets/fonts/cache/pizzeria.json
+assets/fonts/cache/purple_magic.json
 

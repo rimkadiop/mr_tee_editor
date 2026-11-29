@@ -843,8 +843,11 @@ class ProductPageRenderer {
 				'aiFinalizing'      => __( 'Finalisation de votre image...', 'mr-tee-editor' ),
 				'aiReady'           => __( 'Aperçu prêt !', 'mr-tee-editor' ),
 				'aiInvalidType'     => __( 'Format non pris en charge (utilisez PNG, JPG ou WebP).', 'mr-tee-editor' ),
-				'aiError'           => __( 'Impossible de générer l\'image. Veuillez réessayer.', 'mr-tee-editor' ),
-				'aiTimeout'         => __( 'La génération a expiré. Veuillez réessayer.', 'mr-tee-editor' ),
+				'aiError'                => __( 'Impossible de générer l\'image. Veuillez réessayer.', 'mr-tee-editor' ),
+				'aiTimeout'              => __( 'La génération a expiré. Veuillez réessayer.', 'mr-tee-editor' ),
+				'aiWaitGeneration'       => __( 'Génération en cours...', 'mr-tee-editor' ),
+				'aiNotGeneratedHint'     => __( 'Vous avez importé une photo pour « %s » sans encore cliquer sur Générer. Cliquez sur « Modifier » pour générer votre aperçu, ou continuez avec l\'image par défaut.', 'mr-tee-editor' ),
+				'aiGenerationFailedCart' => __( 'La génération IA a échoué. Veuillez réessayer avant d\'ajouter au panier.', 'mr-tee-editor' ),
 				'imageInvalidType'  => __( 'Format d\'image non pris en charge (PNG, JPG, WebP, GIF, SVG).', 'mr-tee-editor' ),
 				'imageTooLarge'     => __( 'L\'image dépasse la taille maximale autorisée (15 Mo).', 'mr-tee-editor' ),
 				'preparingOrder'    => __( 'Préparation...', 'mr-tee-editor' ),
@@ -1161,7 +1164,7 @@ class ProductPageRenderer {
 												<div class="mr-tee-img-field-label" title="<?php echo esc_attr( $line['label'] ); ?>">
 													<?php echo esc_html( $display_label ); ?>
 												</div>
-												<div class="mr-tee-img-field-status"><?php echo esc_html( $ai_status ); ?></div>
+												<div class="mr-tee-img-field-status" aria-live="polite"><?php echo esc_html( $ai_status ); ?></div>
 											</div>
 											<div class="mr-tee-img-field-actions mr-tee-ai-field-actions">
 												<input
@@ -1199,7 +1202,7 @@ class ProductPageRenderer {
 								$img_status        = $default_img ? __( 'Image par défaut', 'mr-tee-editor' ) : __( 'Aucune image sélectionnée', 'mr-tee-editor' );
 								?>
 								<div class="mr-tee-field-group mr-tee-field-group-image<?php echo ( $has_multiple_sides && $is_first_side ) ? ' is-active-side' : ''; ?>" data-line-index="<?php echo esc_attr( $idx ); ?>" data-line-id="<?php echo esc_attr( $line['id'] ); ?>" data-field-type="image" data-side-id="<?php echo esc_attr( $line_side_id ); ?>">
-									<div class="mr-tee-image-field-card" data-default-image="<?php echo esc_attr( $default_img ); ?>" data-warning="<?php echo ! empty( $line['warning_unedited'] ) ? '1' : '0'; ?>">
+									<div class="mr-tee-image-field-card" data-default-image="<?php echo esc_attr( $default_img ); ?>" data-default-thumb="<?php echo esc_attr( $default_img_thumb ); ?>" data-warning="<?php echo ! empty( $line['warning_unedited'] ) ? '1' : '0'; ?>">
 										<div class="mr-tee-image-field-main">
 											<div class="mr-tee-img-field-thumb <?php echo $default_img ? '' : 'is-empty'; ?>">
 												<?php if ( $default_img ) : ?>
@@ -1212,7 +1215,7 @@ class ProductPageRenderer {
 												<div class="mr-tee-img-field-label" title="<?php echo esc_attr( $line['label'] ); ?>">
 													<?php echo esc_html( $display_label ); ?>
 												</div>
-												<div class="mr-tee-img-field-status"><?php echo esc_html( $img_status ); ?></div>
+												<div class="mr-tee-img-field-status" aria-live="polite"><?php echo esc_html( $img_status ); ?></div>
 											</div>
 											<?php if ( $allow_upload ) : ?>
 												<div class="mr-tee-img-field-actions">

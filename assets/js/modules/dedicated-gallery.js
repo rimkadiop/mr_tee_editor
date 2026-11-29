@@ -775,7 +775,7 @@ export class DedicatedGallery {
 
 			const notify = () => {
 				if (token !== syncToken) return;
-				if (imgEl.naturalWidth > 2 && imgEl.naturalHeight > 2) {
+				if (!targetSlide.isLocked && imgEl.naturalWidth > 2 && imgEl.naturalHeight > 2) {
 					targetSlide.aspectRatio = imgEl.naturalWidth / imgEl.naturalHeight;
 				}
 				if (this.onSlideImageChanged) {

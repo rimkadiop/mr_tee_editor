@@ -134,14 +134,31 @@ class RunwareSchemaInspector {
 		}
 
 		// 1. Lookup in official Runware OpenAPI catalog index.
-		$index       = self::get_catalog_index( $force_refresh );
-		$index_entry = null;
-		if ( ! is_wp_error( $index ) && is_array( $index ) ) {
-			foreach ( $index as $entry ) {
-				if ( isset( $entry['air'] ) && strtolower( (string) $entry['air'] ) === $air_lower ) {
-					$index_entry = $entry;
-					break;
+		$find_in_index = static function ( $idx_list, $target_lower ) {
+			if ( ! is_array( $idx_list ) ) {
+				return null;
+			}
+			foreach ( $idx_list as $entry ) {
+				if ( isset( $entry['air'] ) && strtolower( (string) $entry['air'] ) === $target_lower ) {
+					return $entry;
 				}
+			}
+			return null;
+		};
+
+		$index       = self::get_catalog_index( $force_refresh );
+		$index_entry = $find_in_index( $index, $air_lower );
+
+		// If not found in the 12h cached catalog (e.g. brand-new model released minutes ago), refresh index.json live once (60s throttle).
+		if ( null === $index_entry && ! $force_refresh && ! isset( self::$legacy_slug_aliases[ $air_lower ] ) ) {
+			$refresh_lock_key = 'mr_tee_rw_idx_refresh_lock';
+			$can_refresh      = ! function_exists( 'get_transient' ) || false === get_transient( $refresh_lock_key );
+			if ( $can_refresh ) {
+				if ( function_exists( 'set_transient' ) ) {
+					set_transient( $refresh_lock_key, 1, 60 );
+				}
+				$fresh_index = self::get_catalog_index( true );
+				$index_entry = $find_in_index( $fresh_index, $air_lower );
 			}
 		}
 

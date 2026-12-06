@@ -294,6 +294,50 @@ class AiMediaStore {
 			return new \WP_Error( 'empty_image_bytes', __( 'Image générée vide.', 'mr-tee-editor' ) );
 		}
 
+		// Detect SVG vector outputs (e.g. Recraft V4 Vector, Ideogram Vector 1.0, GPT-Image-2.6 SVG).
+		$head_trim = ltrim( substr( $raw_bytes, 0, 512 ) );
+		$is_svg    = ( false !== stripos( $head_trim, '<svg' ) && ( 0 === stripos( $head_trim, '<svg' ) || 0 === stripos( $head_trim, '<?xml' ) || 0 === stripos( $head_trim, '<!--' ) ) );
+
+		$sub_dir = 'ai/' . gmdate( 'Y-m' );
+		$paths   = PrintAssetGenerator::get_upload_dir( $sub_dir );
+		$uuid    = wp_generate_uuid4();
+
+		if ( $is_svg ) {
+			$clean_svg = class_exists( '\MrTeeEditor\Core\Plugin' )
+				? \MrTeeEditor\Core\Plugin::sanitize_svg_markup( $raw_bytes )
+				: $raw_bytes;
+			if ( '' === trim( $clean_svg ) || false === stripos( $clean_svg, '<svg' ) ) {
+				return new \WP_Error( 'invalid_svg', __( 'Le fichier SVG retourné par l\'IA est invalide.', 'mr-tee-editor' ) );
+			}
+
+			$svg_w = 1024;
+			$svg_h = 1024;
+			if ( preg_match( '/viewBox\s*=\s*["\']\s*[\d.\-]+\s+[\d.\-]+\s+([\d.]+)\s+([\d.]+)\s*["\']/i', $clean_svg, $vb ) ) {
+				if ( (float) $vb[1] > 0 && (float) $vb[2] > 0 ) {
+					$svg_w = max( 64, (int) round( (float) $vb[1] ) );
+					$svg_h = max( 64, (int) round( (float) $vb[2] ) );
+				}
+			}
+
+			$filename  = 'ai-' . substr( str_replace( '-', '', $uuid ), 0, 12 ) . '.svg';
+			$unique_fn = wp_unique_filename( $paths['dir'], $filename );
+			$dest_file = trailingslashit( $paths['dir'] ) . $unique_fn;
+			$dest_url  = SceneGraphSchema::normalize_url_scheme( trailingslashit( $paths['url'] ) . $unique_fn );
+
+			if ( false === @file_put_contents( $dest_file, $clean_svg ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.PHP.NoSilencedErrors.Discouraged
+				return new \WP_Error( 'write_failed', __( 'Impossible d\'enregistrer l\'image vectorielle IA sur le serveur.', 'mr-tee-editor' ) );
+			}
+
+			return array(
+				'url'         => $dest_url,
+				'preview_url' => $dest_url,
+				'path'        => $dest_file,
+				'filename'    => $unique_fn,
+				'width'       => $svg_w,
+				'height'      => $svg_h,
+			);
+		}
+
 		$info = @getimagesizefromstring( $raw_bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		if ( false === $info || empty( $info[0] ) || empty( $info[1] ) || empty( $info['mime'] ) || 0 !== strpos( (string) $info['mime'], 'image/' ) ) {
 			return new \WP_Error( 'invalid_image', __( 'Le fichier retourné par l\'IA n\'est pas une image valide.', 'mr-tee-editor' ) );
@@ -307,9 +351,6 @@ class AiMediaStore {
 			$ext = 'webp';
 		}
 
-		$sub_dir   = 'ai/' . gmdate( 'Y-m' );
-		$paths     = PrintAssetGenerator::get_upload_dir( $sub_dir );
-		$uuid      = wp_generate_uuid4();
 		$filename  = 'ai-' . substr( str_replace( '-', '', $uuid ), 0, 12 ) . '.' . $ext;
 		$unique_fn = wp_unique_filename( $paths['dir'], $filename );
 		$dest_file = trailingslashit( $paths['dir'] ) . $unique_fn;

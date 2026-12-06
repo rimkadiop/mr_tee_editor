@@ -92,6 +92,12 @@ class SceneGraphSchema {
 			'ai_use_default_as_ref',
 			'ai_model',
 			'ai_size_mode',
+			'ai_quality',
+			'ai_dimension',
+			'ai_custom_width',
+			'ai_custom_height',
+			'ai_transparent_bg',
+			'ai_output_format',
 			'ai_remove_bg',
 			'ai_upscale',
 		);
@@ -958,6 +964,12 @@ class SceneGraphSchema {
 					$def_line['ai_use_default_as_ref'] = false;
 					$def_line['ai_reference_images']   = array();
 					$def_line['ai_size_mode']          = 'auto_box';
+					$def_line['ai_quality']            = '';
+					$def_line['ai_dimension']          = '';
+					$def_line['ai_custom_width']       = 0;
+					$def_line['ai_custom_height']      = 0;
+					$def_line['ai_transparent_bg']     = false;
+					$def_line['ai_output_format']      = '';
 					$def_line['ai_remove_bg']          = false;
 					$def_line['ai_upscale']            = false;
 					$def_line['ai_button_label']       = __( 'Générer', 'mr-tee-editor' );
@@ -1023,7 +1035,18 @@ class SceneGraphSchema {
 					$merged['ai_model']              = ! empty( $merged['ai_model'] ) ? sanitize_key( (string) $merged['ai_model'] ) : '';
 					$merged['ai_prompt']             = isset( $merged['ai_prompt'] ) ? (string) $merged['ai_prompt'] : '';
 					$merged['ai_use_default_as_ref'] = isset( $merged['ai_use_default_as_ref'] ) ? (bool) $merged['ai_use_default_as_ref'] : false;
-					$merged['ai_size_mode']          = ( isset( $merged['ai_size_mode'] ) && 'match_reference' === $merged['ai_size_mode'] ) ? 'match_reference' : 'auto_box';
+					$raw_sm                          = isset( $merged['ai_size_mode'] ) ? sanitize_key( (string) $merged['ai_size_mode'] ) : 'auto_box';
+					$merged['ai_size_mode']          = in_array( $raw_sm, array( 'auto_box', 'match_reference', 'custom_dim' ), true ) ? $raw_sm : 'auto_box';
+					$merged['ai_quality']            = isset( $merged['ai_quality'] ) ? trim( sanitize_text_field( (string) $merged['ai_quality'] ) ) : '';
+					$raw_dim                         = isset( $merged['ai_dimension'] ) ? trim( sanitize_text_field( (string) $merged['ai_dimension'] ) ) : '';
+					$merged['ai_dimension']          = ( 'custom' === strtolower( $raw_dim ) || preg_match( '/^\d{2,5}x\d{2,5}$/i', $raw_dim ) ) ? strtolower( $raw_dim ) : '';
+					$cw                              = isset( $merged['ai_custom_width'] ) ? absint( $merged['ai_custom_width'] ) : 0;
+					$ch                              = isset( $merged['ai_custom_height'] ) ? absint( $merged['ai_custom_height'] ) : 0;
+					$merged['ai_custom_width']       = $cw > 0 ? max( 64, min( 16384, $cw ) ) : 0;
+					$merged['ai_custom_height']      = $ch > 0 ? max( 64, min( 16384, $ch ) ) : 0;
+					$merged['ai_transparent_bg']     = ! empty( $merged['ai_transparent_bg'] );
+					$raw_of                          = isset( $merged['ai_output_format'] ) ? strtoupper( trim( sanitize_text_field( (string) $merged['ai_output_format'] ) ) ) : '';
+					$merged['ai_output_format']      = in_array( $raw_of, array( 'JPG', 'PNG', 'WEBP', 'SVG' ), true ) ? $raw_of : '';
 					$merged['ai_remove_bg']          = ! empty( $merged['ai_remove_bg'] );
 					$merged['ai_upscale']            = ! empty( $merged['ai_upscale'] );
 					$btn_lbl                         = isset( $merged['ai_button_label'] ) ? trim( sanitize_text_field( (string) $merged['ai_button_label'] ) ) : '';
@@ -1059,6 +1082,12 @@ class SceneGraphSchema {
 						$merged['ai_use_default_as_ref'],
 						$merged['ai_reference_images'],
 						$merged['ai_size_mode'],
+						$merged['ai_quality'],
+						$merged['ai_dimension'],
+						$merged['ai_custom_width'],
+						$merged['ai_custom_height'],
+						$merged['ai_transparent_bg'],
+						$merged['ai_output_format'],
 						$merged['ai_remove_bg'],
 						$merged['ai_upscale'],
 						$merged['ai_button_label']
@@ -1077,6 +1106,12 @@ class SceneGraphSchema {
 					$merged['ai_use_default_as_ref'],
 					$merged['ai_reference_images'],
 					$merged['ai_size_mode'],
+					$merged['ai_quality'],
+					$merged['ai_dimension'],
+					$merged['ai_custom_width'],
+					$merged['ai_custom_height'],
+					$merged['ai_transparent_bg'],
+					$merged['ai_output_format'],
 					$merged['ai_remove_bg'],
 					$merged['ai_upscale'],
 					$merged['ai_button_label']

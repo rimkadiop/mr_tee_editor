@@ -908,7 +908,25 @@ class EngineSelectorMetabox {
 						$ai_model          = isset( $line_data['ai_model'] ) ? sanitize_key( (string) $line_data['ai_model'] ) : ( ( 'ai_image' === $existing_type && ! empty( $existing['ai_model'] ) ) ? sanitize_key( (string) $existing['ai_model'] ) : '' );
 						$ai_prompt         = isset( $line_data['ai_prompt'] ) ? sanitize_textarea_field( (string) $line_data['ai_prompt'] ) : ( ( 'ai_image' === $existing_type && isset( $existing['ai_prompt'] ) ) ? (string) $existing['ai_prompt'] : '' );
 						$ai_use_def_as_ref = isset( $line_data['ai_use_default_as_ref'] ) ? ! empty( $line_data['ai_use_default_as_ref'] ) : ( ( 'ai_image' === $existing_type && isset( $existing['ai_use_default_as_ref'] ) ) ? ! empty( $existing['ai_use_default_as_ref'] ) : false );
-						$ai_size_mode      = ( isset( $line_data['ai_size_mode'] ) && 'match_reference' === $line_data['ai_size_mode'] ) ? 'match_reference' : 'auto_box';
+						$raw_size_mode     = isset( $line_data['ai_size_mode'] ) ? sanitize_key( (string) $line_data['ai_size_mode'] ) : 'auto_box';
+						$ai_size_mode      = in_array( $raw_size_mode, array( 'auto_box', 'match_reference', 'custom_dim' ), true ) ? $raw_size_mode : 'auto_box';
+						$ai_quality        = isset( $line_data['ai_quality'] ) ? trim( sanitize_text_field( (string) $line_data['ai_quality'] ) ) : '';
+						if ( strlen( $ai_quality ) > 32 ) {
+							$ai_quality = substr( $ai_quality, 0, 32 );
+						}
+						$ai_dimension      = isset( $line_data['ai_dimension'] ) ? trim( sanitize_text_field( (string) $line_data['ai_dimension'] ) ) : '';
+						if ( 'custom' !== $ai_dimension && ! preg_match( '/^\d{2,5}x\d{2,5}$/i', $ai_dimension ) ) {
+							$ai_dimension = '';
+						} else {
+							$ai_dimension = strtolower( $ai_dimension );
+						}
+						$ai_custom_width   = isset( $line_data['ai_custom_width'] ) ? absint( $line_data['ai_custom_width'] ) : 0;
+						$ai_custom_height  = isset( $line_data['ai_custom_height'] ) ? absint( $line_data['ai_custom_height'] ) : 0;
+						$ai_custom_width   = $ai_custom_width > 0 ? max( 64, min( 16384, $ai_custom_width ) ) : 0;
+						$ai_custom_height  = $ai_custom_height > 0 ? max( 64, min( 16384, $ai_custom_height ) ) : 0;
+						$ai_transparent_bg = isset( $line_data['ai_transparent_bg'] ) ? ! empty( $line_data['ai_transparent_bg'] ) : false;
+						$raw_out_fmt       = isset( $line_data['ai_output_format'] ) ? strtoupper( trim( sanitize_text_field( (string) $line_data['ai_output_format'] ) ) ) : '';
+						$ai_output_format  = in_array( $raw_out_fmt, array( 'JPG', 'PNG', 'WEBP', 'SVG' ), true ) ? $raw_out_fmt : '';
 						$ai_remove_bg      = isset( $line_data['ai_remove_bg'] ) ? ! empty( $line_data['ai_remove_bg'] ) : false;
 						$ai_upscale        = isset( $line_data['ai_upscale'] ) ? ! empty( $line_data['ai_upscale'] ) : false;
 						$ai_btn_lbl_raw    = isset( $line_data['ai_button_label'] ) ? trim( sanitize_text_field( (string) $line_data['ai_button_label'] ) ) : '';
@@ -947,6 +965,12 @@ class EngineSelectorMetabox {
 						$sanitized_line['ai_use_default_as_ref'] = $ai_use_def_as_ref;
 						$sanitized_line['ai_reference_images']   = $clean_ai_refs;
 						$sanitized_line['ai_size_mode']          = $ai_size_mode;
+						$sanitized_line['ai_quality']            = $ai_quality;
+						$sanitized_line['ai_dimension']          = $ai_dimension;
+						$sanitized_line['ai_custom_width']       = $ai_custom_width;
+						$sanitized_line['ai_custom_height']      = $ai_custom_height;
+						$sanitized_line['ai_transparent_bg']     = $ai_transparent_bg;
+						$sanitized_line['ai_output_format']      = $ai_output_format;
 						$sanitized_line['ai_remove_bg']          = $ai_remove_bg;
 						$sanitized_line['ai_upscale']            = $ai_upscale;
 						$sanitized_line['ai_button_label']       = $ai_btn_label;
@@ -963,6 +987,12 @@ class EngineSelectorMetabox {
 						$existing_text['ai_use_default_as_ref'],
 						$existing_text['ai_reference_images'],
 						$existing_text['ai_size_mode'],
+						$existing_text['ai_quality'],
+						$existing_text['ai_dimension'],
+						$existing_text['ai_custom_width'],
+						$existing_text['ai_custom_height'],
+						$existing_text['ai_transparent_bg'],
+						$existing_text['ai_output_format'],
 						$existing_text['ai_remove_bg'],
 						$existing_text['ai_upscale'],
 						$existing_text['ai_button_label']

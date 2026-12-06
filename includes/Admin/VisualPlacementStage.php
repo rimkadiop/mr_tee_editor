@@ -747,7 +747,14 @@ class VisualPlacementStage {
 							$ai_prompt         = isset( $line['ai_prompt'] ) ? (string) $line['ai_prompt'] : '';
 							$ai_use_def_as_ref = isset( $line['ai_use_default_as_ref'] ) ? ! empty( $line['ai_use_default_as_ref'] ) : false;
 							$ai_ref_images     = ( ! empty( $line['ai_reference_images'] ) && is_array( $line['ai_reference_images'] ) ) ? array_values( $line['ai_reference_images'] ) : array();
-							$ai_size_mode      = ( isset( $line['ai_size_mode'] ) && 'match_reference' === $line['ai_size_mode'] ) ? 'match_reference' : 'auto_box';
+							$raw_sm            = isset( $line['ai_size_mode'] ) ? (string) $line['ai_size_mode'] : 'auto_box';
+							$ai_size_mode      = in_array( $raw_sm, array( 'auto_box', 'match_reference', 'custom_dim' ), true ) ? $raw_sm : 'auto_box';
+							$ai_quality        = isset( $line['ai_quality'] ) ? trim( (string) $line['ai_quality'] ) : '';
+							$ai_dimension      = isset( $line['ai_dimension'] ) ? trim( (string) $line['ai_dimension'] ) : '';
+							$ai_custom_width   = ! empty( $line['ai_custom_width'] ) ? absint( $line['ai_custom_width'] ) : 0;
+							$ai_custom_height  = ! empty( $line['ai_custom_height'] ) ? absint( $line['ai_custom_height'] ) : 0;
+							$ai_transparent_bg = ! empty( $line['ai_transparent_bg'] );
+							$ai_output_format  = isset( $line['ai_output_format'] ) ? strtoupper( trim( (string) $line['ai_output_format'] ) ) : '';
 							$ai_remove_bg      = ! empty( $line['ai_remove_bg'] );
 							$ai_upscale        = ! empty( $line['ai_upscale'] );
 							$ai_button_label   = ! empty( $line['ai_button_label'] ) ? (string) $line['ai_button_label'] : __( 'Générer', 'mr-tee-editor' );
@@ -936,6 +943,38 @@ class VisualPlacementStage {
 											<?php endif; ?>
 										</td>
 									</tr>
+									<tr class="mr-tee-row-ai-only mr-tee-row-ai-specs-full" <?php echo $is_ai_image ? '' : 'style="display:none;"'; ?>>
+										<td colspan="2" class="mr-tee-ai-specs-full-cell">
+											<input type="hidden" id="mr_tee_field_ai_size_mode_<?php echo esc_attr( $idx ); ?>" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_size_mode]" value="<?php echo esc_attr( $ai_size_mode ); ?>" class="mr-tee-field-ai-size-mode" data-field-index="<?php echo esc_attr( $idx ); ?>" />
+											<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_quality]" value="<?php echo esc_attr( $ai_quality ); ?>" class="mr-tee-field-ai-quality" data-field-index="<?php echo esc_attr( $idx ); ?>" />
+											<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_dimension]" value="<?php echo esc_attr( $ai_dimension ); ?>" class="mr-tee-field-ai-dimension" data-field-index="<?php echo esc_attr( $idx ); ?>" />
+											<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_custom_width]" value="<?php echo esc_attr( $ai_custom_width ); ?>" class="mr-tee-field-ai-custom-w" data-field-index="<?php echo esc_attr( $idx ); ?>" />
+											<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_custom_height]" value="<?php echo esc_attr( $ai_custom_height ); ?>" class="mr-tee-field-ai-custom-h" data-field-index="<?php echo esc_attr( $idx ); ?>" />
+											<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_transparent_bg]" value="<?php echo $ai_transparent_bg ? '1' : '0'; ?>" class="mr-tee-field-ai-transparent-bg" data-field-index="<?php echo esc_attr( $idx ); ?>" />
+											<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_output_format]" value="<?php echo esc_attr( $ai_output_format ); ?>" class="mr-tee-field-ai-output-format" data-field-index="<?php echo esc_attr( $idx ); ?>" />
+											<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_remove_bg]" value="0" />
+											<input type="checkbox" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_remove_bg]" value="1" class="mr-tee-field-ai-remove-bg screen-reader-text" data-field-index="<?php echo esc_attr( $idx ); ?>" <?php checked( $ai_remove_bg ); ?> />
+
+											<!-- Dynamically populated selectable buttons driven by the selected Runware model's spec -->
+											<div class="mr-tee-ai-model-specs-panel" data-field-index="<?php echo esc_attr( $idx ); ?>"></div>
+
+											<div class="mr-tee-ai-suboptions">
+												<label class="mr-tee-inline-check">
+													<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_upscale]" value="0" />
+													<input
+														type="checkbox"
+														name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_upscale]"
+														value="1"
+														class="mr-tee-field-ai-upscale"
+														data-field-index="<?php echo esc_attr( $idx ); ?>"
+														<?php checked( $ai_upscale ); ?>
+													/>
+													<?php esc_html_e( 'Améliorer la netteté HD ×2 (SwinIR — recommandé pour 300 DPI)', 'mr-tee-editor' ); ?>
+												</label>
+												<div class="mr-tee-ai-dpi-hint" data-field-index="<?php echo esc_attr( $idx ); ?>"></div>
+											</div>
+										</td>
+									</tr>
 									<tr class="mr-tee-row-ai-only" <?php echo $is_ai_image ? '' : 'style="display:none;"'; ?>>
 										<th><span><?php esc_html_e( 'Références IA', 'mr-tee-editor' ); ?></span></th>
 										<td>
@@ -1009,47 +1048,6 @@ class VisualPlacementStage {
 												placeholder="<?php esc_attr_e( 'Ex : Swap the person wearing the blue t-shirt in image 1 with the person in image 2. Keep the celebrity, pose, lighting and background identical.', 'mr-tee-editor' ); ?>"
 											><?php echo esc_textarea( $ai_prompt ); ?></textarea>
 											<p class="description"><?php esc_html_e( 'Caché au client. Utilisez « image 1 », « image 2 » (ou {{customer_image}}) pour désigner chaque photo.', 'mr-tee-editor' ); ?></p>
-										</td>
-									</tr>
-									<tr class="mr-tee-row-ai-only" <?php echo $is_ai_image ? '' : 'style="display:none;"'; ?>>
-										<th><label for="mr_tee_field_ai_size_mode_<?php echo esc_attr( $idx ); ?>" class="mr-tee-lbl-ai-size-mode"><?php esc_html_e( 'Cadrage IA', 'mr-tee-editor' ); ?></label></th>
-										<td>
-											<select
-												id="mr_tee_field_ai_size_mode_<?php echo esc_attr( $idx ); ?>"
-												name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_size_mode]"
-												class="mr-tee-field-ai-size-mode"
-												data-field-index="<?php echo esc_attr( $idx ); ?>"
-											>
-												<option value="auto_box" <?php selected( $ai_size_mode, 'auto_box' ); ?>><?php esc_html_e( 'Adapter automatiquement à la zone définie', 'mr-tee-editor' ); ?></option>
-												<option value="match_reference" <?php selected( $ai_size_mode, 'match_reference' ); ?>><?php esc_html_e( 'Conserver le format de l\'image de référence', 'mr-tee-editor' ); ?></option>
-											</select>
-											<div class="mr-tee-ai-suboptions">
-												<label class="mr-tee-inline-check">
-													<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_remove_bg]" value="0" />
-													<input
-														type="checkbox"
-														name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_remove_bg]"
-														value="1"
-														class="mr-tee-field-ai-remove-bg"
-														data-field-index="<?php echo esc_attr( $idx ); ?>"
-														<?php checked( $ai_remove_bg ); ?>
-													/>
-													<?php esc_html_e( 'Détourer automatiquement le fond (PNG transparent)', 'mr-tee-editor' ); ?>
-												</label>
-												<label class="mr-tee-inline-check">
-													<input type="hidden" name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_upscale]" value="0" />
-													<input
-														type="checkbox"
-														name="mr_tee_config[text_lines][<?php echo esc_attr( $idx ); ?>][ai_upscale]"
-														value="1"
-														class="mr-tee-field-ai-upscale"
-														data-field-index="<?php echo esc_attr( $idx ); ?>"
-														<?php checked( $ai_upscale ); ?>
-													/>
-													<?php esc_html_e( 'Améliorer la netteté HD ×2 (SwinIR — recommandé pour 300 DPI)', 'mr-tee-editor' ); ?>
-												</label>
-												<div class="mr-tee-ai-dpi-hint" data-field-index="<?php echo esc_attr( $idx ); ?>"></div>
-											</div>
 										</td>
 									</tr>
 									<tr class="mr-tee-row-ai-only" <?php echo $is_ai_image ? '' : 'style="display:none;"'; ?>>

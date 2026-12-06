@@ -285,6 +285,8 @@
 			}
 			if (maxRefs > 0) {
 				capsHtml += `<span class="mr-tee-ai-cap-chip">Max ${maxRefs} réf.</span>`;
+			} else if (spec && (!spec.input_key || spec.input_key === 'none')) {
+				capsHtml += '<span class="mr-tee-ai-cap-chip">Text-to-Image</span>';
 			}
 			if (spec) {
 				const dimChip = spec.dimensions_mode === 'discrete'
@@ -360,7 +362,8 @@
 			return;
 		}
 
-		if (!forceRefresh && $form.data('lastInspectedAir') === airId.toLowerCase()) {
+		const airKey = airId.toLowerCase();
+		if (!forceRefresh && ($form.data('lastInspectedAir') === airKey || $form.data('inFlightAir') === airKey)) {
 			return;
 		}
 
@@ -371,6 +374,7 @@
 		}
 
 		$detectBtn.prop('disabled', true);
+		$form.data('inFlightAir', airKey);
 		setStatus($detectStatus, `⏳ Détection automatique de « ${airId} » sur Runware...`, 'loading');
 
 		const xhr = $.post(cfg.ajaxUrl, {
@@ -383,10 +387,11 @@
 
 		xhr
 			.done(function(resp) {
+				if ($form.data('inspectXhr') !== xhr) return;
 				if (resp && resp.success && resp.data && resp.data.model) {
 					const m = resp.data.model;
 					const spec = m.spec || {};
-					$form.data('lastInspectedAir', airId.toLowerCase());
+					$form.data('lastInspectedAir', airKey);
 					$form.find('.mr-tee-ai-mf-spec-json').val(JSON.stringify(spec));
 
 					// Auto-populate Name (only if empty or previously auto-filled, so custom edits aren't clobbered)
@@ -430,13 +435,16 @@
 				}
 			})
 			.fail(function(jqXhr, textStatus) {
-				if (textStatus === 'abort') return;
+				if (textStatus === 'abort' || $form.data('inspectXhr') !== xhr) return;
 				const msg = (jqXhr && jqXhr.responseJSON && jqXhr.responseJSON.data && jqXhr.responseJSON.data.message) || 'Impossible de récupérer les caractéristiques depuis Runware.';
 				setStatus($detectStatus, '⚠️ ' + msg, 'error');
 				renderSpecPreview($form, null);
 			})
 			.always(function() {
-				$detectBtn.prop('disabled', false);
+				if ($form.data('inspectXhr') === xhr) {
+					$form.data('inFlightAir', '');
+					$detectBtn.prop('disabled', false);
+				}
 			});
 	}
 
@@ -444,10 +452,14 @@
 		if (window.__mrTeeAiManagerBound) return;
 		window.__mrTeeAiManagerBound = true;
 
-		// Auto-detect on PASTE into AIR ID field!
+		let airDebounceTimer = null;
+
+		// Auto-detect on PASTE into AIR ID field (clears debounce timer to avoid duplicate XHR)
 		$(document).on('paste', '.mr-tee-ai-mf-air', function() {
 			const $panel = $(this).closest('.mr-tee-ai-manager-panel');
+			clearTimeout(airDebounceTimer);
 			setTimeout(function() {
+				clearTimeout(airDebounceTimer);
 				const val = ($panel.find('.mr-tee-ai-mf-air').val() || '').trim();
 				if (AIR_ID_REGEX.test(val)) {
 					inspectRunwareModel($panel, false);
@@ -455,8 +467,19 @@
 			}, 60);
 		});
 
+		// Prevent Enter key inside AI Manager form inputs from accidentally submitting the outer WP Product #post form
+		$(document).on('keydown', '.mr-tee-ai-model-form input[type="text"]', function(e) {
+			if (e.key === 'Enter') {
+				e.preventDefault();
+				if ($(this).hasClass('mr-tee-ai-mf-air')) {
+					const $panel = $(this).closest('.mr-tee-ai-manager-panel');
+					clearTimeout(airDebounceTimer);
+					inspectRunwareModel($panel, false);
+				}
+			}
+		});
+
 		// Auto-detect on debounced typing of a complete AIR ID (provider:model@version)
-		let airDebounceTimer = null;
 		$(document).on('input', '.mr-tee-ai-mf-air', function() {
 			const $input = $(this);
 			const $panel = $input.closest('.mr-tee-ai-manager-panel');
@@ -478,6 +501,7 @@
 		// Explicit "⚡ Détecter depuis Runware" button (forces fresh schema check)
 		$(document).on('click', '.mr-tee-ai-mf-detect-btn', function() {
 			const $panel = $(this).closest('.mr-tee-ai-manager-panel');
+			clearTimeout(airDebounceTimer);
 			inspectRunwareModel($panel, true);
 		});
 

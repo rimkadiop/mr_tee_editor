@@ -2027,6 +2027,8 @@
 				if (maxRefs > 0) {
 					const overMax = totalRefsWithClient > maxRefs;
 					headerBadges += `<span class="mr-tee-ai-spec-pill${overMax ? ' is-error' : ''}">Max ${maxRefs} réf.${overMax ? ` (actuel : ${totalRefsWithClient})` : ''}</span>`;
+				} else if (!spec.input_key || spec.input_key === 'none') {
+					headerBadges += '<span class="mr-tee-ai-spec-pill is-warn">Text-to-Image uniquement (sans réf.)</span>';
 				}
 				if (priceLabel) {
 					headerBadges += `<span class="mr-tee-ai-spec-pill is-price">${esc(priceLabel)}</span>`;
@@ -2163,9 +2165,10 @@
 					</div>
 				`;
 			} else if (supportsNativeAlpha) {
+				const isNativeSelected = curTransparentBg || (!isRefOnlyAlpha && curRemoveBg);
 				const isNativeOn = curTransparentBg || curRemoveBg;
 				const nativeNote = isRefOnlyAlpha
-					? '<div class="mr-tee-ai-spec-inline-note is-warn">⚠️ Ce modèle ne préserve la transparence native qu\'avec 1 seule image de référence déjà transparente. Sinon, utilisez le détourage post-génération.</div>'
+					? '<div class="mr-tee-ai-spec-inline-note is-warn">⚠️ Ce modèle ne préserve la transparence native qu\'avec 1 seule image de référence déjà transparente (sinon détourage BiRefNet automatique).</div>'
 					: '<div class="mr-tee-ai-spec-inline-note is-alpha">✓ Génère un véritable fond transparent natif en 1 seul appel Runware (sans halo, format PNG ou WEBP).</div>';
 
 				bgSectionHtml = `
@@ -2173,10 +2176,10 @@
 						<div class="mr-tee-ai-spec-group-label">Fond de l'image (Transparence native supportée par ce modèle)</div>
 						<div class="mr-tee-ai-opt-btns">
 							<button type="button" class="mr-tee-ai-opt-btn mr-tee-ai-pill-bg ${!isNativeOn ? 'is-selected' : ''}" data-field-index="${idx}" data-bg-action="opaque">🖼️ Fond normal</button>
-							<button type="button" class="mr-tee-ai-opt-btn mr-tee-ai-opt-alpha-btn mr-tee-ai-pill-bg ${curTransparentBg ? 'is-selected' : ''}" data-field-index="${idx}" data-bg-action="native_transparent">✨ Fond transparent natif (Runware)</button>
+							<button type="button" class="mr-tee-ai-opt-btn mr-tee-ai-opt-alpha-btn mr-tee-ai-pill-bg ${isNativeSelected ? 'is-selected' : ''}" data-field-index="${idx}" data-bg-action="native_transparent">✨ Fond transparent natif (Runware)</button>
 							${isRefOnlyAlpha ? `<button type="button" class="mr-tee-ai-opt-btn mr-tee-ai-pill-bg ${(!curTransparentBg && curRemoveBg) ? 'is-selected' : ''}" data-field-index="${idx}" data-bg-action="post_rmbg">✂️ Détourer après génération</button>` : ''}
 						</div>
-						${curTransparentBg ? nativeNote : ''}
+						${isNativeSelected ? nativeNote : ''}
 					</div>
 				`;
 			} else {
@@ -2220,6 +2223,16 @@
 			`;
 
 			$box.html(html);
+
+			// SwinIR HD x2 is RGB-only: disable visually when SVG or native alpha is active so transparency is never flattened
+			const isSvgNow = isVectorSvg || curOutFmt === 'SVG';
+			const isNativeAlphaNow = supportsNativeAlpha && curTransparentBg;
+			const skipSwinir = isSvgNow || isNativeAlphaNow;
+			const $upscaleCb = $panel.find('.mr-tee-field-ai-upscale');
+			const $upscaleLabel = $upscaleCb.closest('label');
+			$upscaleCb.prop('disabled', skipSwinir);
+			$upscaleLabel.css('opacity', skipSwinir ? '0.55' : '');
+			$upscaleLabel.attr('title', skipSwinir ? 'Désactivé automatiquement en mode SVG / Fond transparent natif pour préserver la transparence (choisissez 2K/3K ou une grande dimension).' : '');
 		}
 
 		syncAiDpiHint(idx) {
@@ -2229,7 +2242,17 @@
 
 			const model = this.getSelectedAiModelObj(idx);
 			const spec = (model && model.spec && typeof model.spec === 'object') ? model.spec : null;
-			const upscale = $panel.find('.mr-tee-field-ai-upscale').is(':checked');
+			const curOutFmt = ($panel.find('.mr-tee-field-ai-output-format').val() || '').trim().toUpperCase();
+			const isSvgOut = (spec && spec.transparency_mode === 'vector_svg') || curOutFmt === 'SVG';
+			if (isSvgOut) {
+				$hint
+					.removeClass('is-warn is-low')
+					.addClass('is-good')
+					.text('✓ Sortie vectorielle SVG : netteté infinie à toute taille d\'impression (300 DPI+ garanti).');
+				return;
+			}
+			const isNativeAlpha = Boolean(spec && spec.supports_transparency && $panel.find('.mr-tee-field-ai-transparent-bg').val() === '1');
+			const upscale = !isNativeAlpha && $panel.find('.mr-tee-field-ai-upscale').is(':checked');
 			const sizeMode = $panel.find('.mr-tee-field-ai-size-mode').val() || 'auto_box';
 			const qualityOv = ($panel.find('.mr-tee-field-ai-quality').val() || '').trim();
 			const dimOv = ($panel.find('.mr-tee-field-ai-dimension').val() || '').trim().toLowerCase();
@@ -2306,12 +2329,12 @@
 				$hint
 					.removeClass('is-good is-low')
 					.addClass('is-warn')
-					.text(`ℹ️ Netteté estimée : ~${effDpi} DPI (${estW}×${estH} px). Activez HD ×2 ou choisissez un palier 2K pour du 300 DPI.`);
+					.text(`ℹ️ Netteté estimée : ~${effDpi} DPI (${estW}×${estH} px). ${isNativeAlpha ? 'Choisissez un palier 2K/3K ou une dimension plus grande pour du 300 DPI.' : 'Activez HD ×2 ou choisissez un palier 2K pour du 300 DPI.'}`);
 			} else {
 				$hint
 					.removeClass('is-good is-warn')
 					.addClass('is-low')
-					.text(`⚠️ Netteté faible : ~${effDpi} DPI (${estW}×${estH} px). Activez HD ×2 ou choisissez une dimension plus grande.`);
+					.text(`⚠️ Netteté faible : ~${effDpi} DPI (${estW}×${estH} px). ${isNativeAlpha ? 'Choisissez un palier 2K/3K ou une dimension plus grande.' : 'Activez HD ×2 ou choisissez une dimension plus grande.'}`);
 			}
 		}
 
@@ -2341,7 +2364,36 @@
 				});
 			});
 
-			// Switching AI Model -> reset incompatible per-model quality/dimension overrides cleanly and re-render its Runware characteristics!
+			// Helper: pick closest aspect-ratio preset from a list of {w,h} presets
+			const pickClosestPresetToken = (presets, targetRatio) => {
+				if (!Array.isArray(presets) || !presets.length) return '';
+				let best = null;
+				let bestDiff = Infinity;
+				const ratio = (targetRatio && targetRatio > 0) ? targetRatio : 1.0;
+				presets.forEach((p) => {
+					if (!p || !p.w || !p.h) return;
+					const diff = Math.abs(Math.log((p.w / p.h) / ratio));
+					if (diff < bestDiff) {
+						bestDiff = diff;
+						best = p;
+					}
+				});
+				return best ? `${best.w}x${best.h}` : '';
+			};
+
+			// Helper: filter a model's presets by active quality/resolution tier
+			const getTierPresets = (model, tierStr) => {
+				const spec = (model && model.spec && typeof model.spec === 'object') ? model.spec : null;
+				const all = (spec && Array.isArray(spec.dimension_presets)) ? spec.dimension_presets : [];
+				if (!all.length) return [];
+				const t = String(tierStr || (spec && spec.quality_default) || (model && model.quality) || '').toUpperCase();
+				if (t && all.some(p => p && p.tier && String(p.tier).toUpperCase() === t)) {
+					return all.filter(p => p && String(p.tier || '').toUpperCase() === t);
+				}
+				return all;
+			};
+
+			// Switching AI Model -> reset/remap incompatible quality, dimension, transparency, & output format cleanly!
 			$(document).on('change', '.mr-tee-field-ai-model', function() {
 				const idx = getIdx($(this));
 				const $panel = $(`#mr-tee-field-panel-${idx}`);
@@ -2354,14 +2406,40 @@
 					const validQ = spec.quality_options.some(o => String((o && o.value) || o).toLowerCase() === curQ.toLowerCase());
 					if (!validQ) $panel.find('.mr-tee-field-ai-quality').val('');
 				}
-				// Reset native transparent flag if newly selected model doesn't support native transparency
+				// Sync native transparency vs post-RMBG cleanly on model switch
 				if ($panel.find('.mr-tee-field-ai-transparent-bg').val() === '1' && !(spec && spec.supports_transparency)) {
 					$panel.find('.mr-tee-field-ai-transparent-bg').val('0');
+				} else if (
+					spec &&
+					spec.supports_transparency &&
+					spec.transparency_mode !== 'settings_background_ref_only' &&
+					$panel.find('.mr-tee-field-ai-remove-bg').is(':checked')
+				) {
+					$panel.find('.mr-tee-field-ai-transparent-bg').val('1');
+					$panel.find('.mr-tee-field-ai-remove-bg').prop('checked', false);
 				}
 				// Reset output format if unsupported by newly selected model
 				const curFmt = ($panel.find('.mr-tee-field-ai-output-format').val() || '').trim().toUpperCase();
 				if (curFmt && spec && Array.isArray(spec.output_formats) && !spec.output_formats.includes(curFmt)) {
 					$panel.find('.mr-tee-field-ai-output-format').val('');
+				}
+				// Remap stale/incompatible dimension override (e.g. `custom` on a discrete-only model, or WxH missing from new model)
+				const curSizeMode = $panel.find('.mr-tee-field-ai-size-mode').val() || 'auto_box';
+				const curDim = ($panel.find('.mr-tee-field-ai-dimension').val() || '').trim().toLowerCase();
+				if (curSizeMode === 'custom_dim' && spec) {
+					const nextPresets = getTierPresets(model, $panel.find('.mr-tee-field-ai-quality').val() || '');
+					if (curDim === 'custom' && spec.dimensions_mode === 'discrete') {
+						const cw = parseInt($panel.find('.mr-tee-field-ai-custom-w').val(), 10) || 1024;
+						const ch = parseInt($panel.find('.mr-tee-field-ai-custom-h').val(), 10) || 1024;
+						$panel.find('.mr-tee-field-ai-dimension').val(pickClosestPresetToken(nextPresets, cw / Math.max(1, ch)));
+					} else if (curDim && curDim !== 'custom') {
+						const exists = nextPresets.some(p => p && `${p.w}x${p.h}` === curDim);
+						if (!exists && nextPresets.length) {
+							const dm = curDim.match(/^(\d{2,5})x(\d{2,5})$/);
+							const r = dm ? (parseInt(dm[1], 10) / Math.max(1, parseInt(dm[2], 10))) : 1.0;
+							$panel.find('.mr-tee-field-ai-dimension').val(pickClosestPresetToken(nextPresets, r));
+						}
+					}
 				}
 
 				self.renderAiModelCharacteristics(idx);
@@ -2379,13 +2457,26 @@
 				});
 			});
 
-			// Selectable Pill Button: Quality / Resolution / Steps
+			// Selectable Pill Button: Quality / Resolution / Steps (auto-remaps active dimension preset when switching tier e.g. 2K -> 1K!)
 			$(document).on('click', '.mr-tee-ai-pill-quality', function(e) {
 				e.preventDefault();
 				const idx = getIdx($(this));
 				const $panel = $(`#mr-tee-field-panel-${idx}`);
 				const val = $(this).attr('data-val') || '';
 				$panel.find('.mr-tee-field-ai-quality').val(val);
+
+				const curSizeMode = $panel.find('.mr-tee-field-ai-size-mode').val() || 'auto_box';
+				const curDim = ($panel.find('.mr-tee-field-ai-dimension').val() || '').trim().toLowerCase();
+				if (curSizeMode === 'custom_dim' && curDim && curDim !== 'custom') {
+					const model = self.getSelectedAiModelObj(idx);
+					const tierPresets = getTierPresets(model, val);
+					if (tierPresets.length && !tierPresets.some(p => p && `${p.w}x${p.h}` === curDim)) {
+						const dm = curDim.match(/^(\d{2,5})x(\d{2,5})$/);
+						const r = dm ? (parseInt(dm[1], 10) / Math.max(1, parseInt(dm[2], 10))) : 1.0;
+						$panel.find('.mr-tee-field-ai-dimension').val(pickClosestPresetToken(tierPresets, r));
+					}
+				}
+
 				self.renderAiModelCharacteristics(idx);
 				self.syncAiDpiHint(idx);
 				self.markDirty();
@@ -2400,7 +2491,7 @@
 				$panel.find('.mr-tee-field-ai-size-mode').val(mode);
 				if (mode === 'custom_dim' && !($panel.find('.mr-tee-field-ai-dimension').val() || '').trim()) {
 					const model = self.getSelectedAiModelObj(idx);
-					const presets = (model && model.spec && Array.isArray(model.spec.dimension_presets)) ? model.spec.dimension_presets : [];
+					const presets = getTierPresets(model, $panel.find('.mr-tee-field-ai-quality').val() || '');
 					if (presets.length && presets[0].w && presets[0].h) {
 						$panel.find('.mr-tee-field-ai-dimension').val(`${presets[0].w}x${presets[0].h}`);
 					}
@@ -2433,7 +2524,19 @@
 				self.markDirty();
 			});
 
-			// Custom W/H Pixel Inputs + Quick Print Presets + Snap-to-Valid Button
+			// Custom W/H Pixel Inputs: sync hidden values & DPI hint LIVE on `input` (without losing focus!), then full re-render on `change`
+			$(document).on('input', '.mr-tee-ai-custom-w-input, .mr-tee-ai-custom-h-input', function() {
+				const idx = getIdx($(this));
+				const $panel = $(`#mr-tee-field-panel-${idx}`);
+				const w = parseInt($panel.find('.mr-tee-ai-custom-w-input').val(), 10) || 0;
+				const h = parseInt($panel.find('.mr-tee-ai-custom-h-input').val(), 10) || 0;
+				$panel.find('.mr-tee-field-ai-size-mode').val('custom_dim');
+				$panel.find('.mr-tee-field-ai-dimension').val('custom');
+				$panel.find('.mr-tee-field-ai-custom-w').val(w);
+				$panel.find('.mr-tee-field-ai-custom-h').val(h);
+				self.syncAiDpiHint(idx);
+				self.markDirty();
+			});
 			$(document).on('change', '.mr-tee-ai-custom-w-input, .mr-tee-ai-custom-h-input', function() {
 				const idx = getIdx($(this));
 				const $panel = $(`#mr-tee-field-panel-${idx}`);
@@ -2485,6 +2588,7 @@
 					$panel.find('.mr-tee-field-ai-remove-bg').prop('checked', false);
 				}
 				self.renderAiModelCharacteristics(idx);
+				self.syncAiDpiHint(idx);
 				self.markDirty();
 			});
 
@@ -2497,6 +2601,7 @@
 				const fmt = ($(this).attr('data-fmt') || '').toUpperCase();
 				$panel.find('.mr-tee-field-ai-output-format').val(fmt);
 				self.renderAiModelCharacteristics(idx);
+				self.syncAiDpiHint(idx);
 				self.markDirty();
 			});
 
@@ -2742,7 +2847,8 @@
 					fd.append('ai_transparent_bg', $panel.find('.mr-tee-field-ai-transparent-bg').val() === '1' ? '1' : '0');
 					fd.append('ai_output_format', $panel.find('.mr-tee-field-ai-output-format').val() || '');
 					fd.append('ai_remove_bg', $panel.find('.mr-tee-field-ai-remove-bg').is(':checked') ? '1' : '0');
-					fd.append('ai_upscale', $panel.find('.mr-tee-field-ai-upscale').is(':checked') ? '1' : '0');
+					const $upscaleTestCb = $panel.find('.mr-tee-field-ai-upscale');
+					fd.append('ai_upscale', (!$upscaleTestCb.is(':disabled') && $upscaleTestCb.is(':checked')) ? '1' : '0');
 					fd.append('ai_use_default_as_ref', $panel.find('.mr-tee-field-ai-use-def-ref').is(':checked') ? '1' : '0');
 					fd.append('default_image', ($panel.find('.mr-tee-field-default-image-input').val() || '').trim());
 					fd.append('default_image_id', $panel.find('.mr-tee-field-default-image-id').val() || '0');

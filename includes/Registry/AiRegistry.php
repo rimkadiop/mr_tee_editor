@@ -695,9 +695,10 @@ class AiRegistry {
 		}
 
 		$t_mode = isset( $raw_spec['transparency_mode'] ) ? sanitize_key( (string) $raw_spec['transparency_mode'] ) : 'none';
-		if ( ! in_array( $t_mode, array( 'none', 'settings_background', 'settings_background_mode', 'settings_background_ref_only', 'prompt_rgba', 'vector_svg' ), true ) ) {
+		if ( ! in_array( $t_mode, array( 'none', 'settings_background', 'settings_background_mode', 'settings_background_ref_only', 'provider_background', 'prompt_rgba', 'vector_svg' ), true ) ) {
 			$t_mode = 'none';
 		}
+		$t_path = isset( $raw_spec['transparency_path'] ) ? trim( preg_replace( '/[^a-zA-Z0-9._]/', '', (string) $raw_spec['transparency_path'] ) ) : '';
 
 		$dims_mode = ( isset( $raw_spec['dimensions_mode'] ) && 'discrete' === $raw_spec['dimensions_mode'] ) ? 'discrete' : 'continuous';
 		$q_field   = isset( $raw_spec['quality_field'] ) ? trim( preg_replace( '/[^a-zA-Z0-9._]/', '', (string) $raw_spec['quality_field'] ) ) : '';
@@ -737,6 +738,7 @@ class AiRegistry {
 			'ratio_max'                 => isset( $raw_spec['ratio_max'] ) ? max( 0.0, floatval( $raw_spec['ratio_max'] ) ) : 0.0,
 			'supports_transparency'     => ! empty( $raw_spec['supports_transparency'] ) && 'none' !== $t_mode,
 			'transparency_mode'         => $t_mode,
+			'transparency_path'         => $t_path,
 			'transparency_values'       => $clean_str_list( $raw_spec['transparency_values'] ?? array(), false, 8 ),
 			'transparency_formats'      => $clean_str_list( $raw_spec['transparency_formats'] ?? array(), true, 6 ),
 			'input_key'                 => $in_key,

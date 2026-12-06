@@ -223,22 +223,24 @@ class AiAjaxController {
 		$admin_ref_cnt  = count( $ref_list );
 		$customer_index = 0;
 
+		$raw_prompt = isset( $target_line['ai_prompt'] ) ? trim( (string) $target_line['ai_prompt'] ) : '';
+		$model_id   = ! empty( $target_line['ai_model'] ) ? (string) $target_line['ai_model'] : '';
+		$model      = AiRegistry::resolve_model( $model_id );
+		if ( empty( $model ) ) {
+			wp_send_json_error( array( 'message' => __( 'Service IA momentanément indisponible (aucun modèle configuré).', 'mr-tee-editor' ) ), 503 );
+		}
+
+		$is_t2i_only = RunwareClient::is_text_to_image_only( $model );
+
 		if ( '' !== $customer_data_uri ) {
 			$ref_list[]     = $customer_data_uri;
 			$ref_meta[]     = array();
 			$customer_index = $admin_ref_cnt + 1;
-		} elseif ( 0 === $admin_ref_cnt ) {
+		} elseif ( 0 === $admin_ref_cnt && ! ( $is_t2i_only && '' !== $raw_prompt ) ) {
 			wp_send_json_error( array( 'message' => __( 'Veuillez importer votre image avant de générer.', 'mr-tee-editor' ) ), 400 );
 		}
 
-		$raw_prompt = isset( $target_line['ai_prompt'] ) ? trim( (string) $target_line['ai_prompt'] ) : '';
-		$prompt     = self::resolve_prompt_tokens( $raw_prompt, $customer_index );
-
-		$model_id = ! empty( $target_line['ai_model'] ) ? (string) $target_line['ai_model'] : '';
-		$model    = AiRegistry::resolve_model( $model_id );
-		if ( empty( $model ) ) {
-			wp_send_json_error( array( 'message' => __( 'Service IA momentanément indisponible (aucun modèle configuré).', 'mr-tee-editor' ) ), 503 );
-		}
+		$prompt = self::resolve_prompt_tokens( $raw_prompt, $customer_index );
 
 		$raw_size_mode  = isset( $target_line['ai_size_mode'] ) ? (string) $target_line['ai_size_mode'] : 'auto_box';
 		$size_mode      = in_array( $raw_size_mode, array( 'auto_box', 'match_reference', 'custom_dim' ), true ) ? $raw_size_mode : 'auto_box';
@@ -254,10 +256,12 @@ class AiAjaxController {
 
 		$trans_mode      = RunwareClient::resolve_transparency_mode( $model );
 		$want_alpha      = ( $transparent_bg || $remove_bg );
-		$will_native_bg  = ( 'vector_svg' === $trans_mode )
-			|| ( $want_alpha && in_array( $trans_mode, array( 'settings_background', 'settings_background_mode', 'prompt_rgba' ), true ) )
+		$is_svg_output   = ( 'vector_svg' === $trans_mode || 'SVG' === $output_format );
+		$will_native_bg  = $is_svg_output
+			|| ( $want_alpha && in_array( $trans_mode, array( 'settings_background', 'settings_background_mode', 'provider_background', 'prompt_rgba' ), true ) )
 			|| ( $want_alpha && 'settings_background_ref_only' === $trans_mode && 1 === count( $ref_list ) );
-		$needs_rmbg_pass = ( $remove_bg && ! $will_native_bg );
+		$needs_rmbg_pass = ( $want_alpha && ! $will_native_bg );
+		$eff_upscale     = ( $upscale && ! $will_native_bg && ! $is_svg_output );
 
 		set_transient(
 			'mr_tee_ai_task_' . md5( $task_uuid ),
@@ -265,14 +269,14 @@ class AiAjaxController {
 				'status'             => 'pending',
 				'remove_bg'          => $needs_rmbg_pass,
 				'native_transparent' => $will_native_bg,
-				'upscale'            => $upscale,
+				'upscale'            => $eff_upscale,
 				'orig_uuid'          => $task_uuid,
 				'created'            => time(),
 			),
 			15 * MINUTE_IN_SECONDS
 		);
 
-		$on_retry_uuid = static function ( $orig_uuid, $new_uuid ) use ( $needs_rmbg_pass, $will_native_bg, $upscale ) {
+		$on_retry_uuid = static function ( $orig_uuid, $new_uuid ) use ( $needs_rmbg_pass, $will_native_bg, $eff_upscale ) {
 			if ( '' !== $orig_uuid && '' !== $new_uuid && $orig_uuid !== $new_uuid ) {
 				set_transient(
 					'mr_tee_ai_task_' . md5( $orig_uuid ),
@@ -280,7 +284,7 @@ class AiAjaxController {
 						'status'             => 'pending',
 						'remove_bg'          => $needs_rmbg_pass,
 						'native_transparent' => $will_native_bg,
-						'upscale'            => $upscale,
+						'upscale'            => $eff_upscale,
 						'orig_uuid'          => $orig_uuid,
 						'redirect_uuid'      => $new_uuid,
 						'created'            => time(),
@@ -293,7 +297,7 @@ class AiAjaxController {
 						'status'             => 'pending',
 						'remove_bg'          => $needs_rmbg_pass,
 						'native_transparent' => $will_native_bg,
-						'upscale'            => $upscale,
+						'upscale'            => $eff_upscale,
 						'orig_uuid'          => $orig_uuid,
 						'created'            => time(),
 					),
@@ -320,7 +324,7 @@ class AiAjaxController {
 				'output_format'      => $output_format,
 				'task_uuid'          => $task_uuid,
 				'needs_alpha'        => $remove_bg,
-				'upscale_requested'  => $upscale,
+				'upscale_requested'  => $eff_upscale,
 				'on_retry_uuid'      => $on_retry_uuid,
 			)
 		);
@@ -329,8 +333,9 @@ class AiAjaxController {
 			wp_send_json_error( array( 'message' => self::friendly_storefront_error( $result ) ), 502 );
 		}
 
-		$post_remove_bg = ( $remove_bg && empty( $result['native_transparent'] ) );
-		self::finalize_and_send_generation_response( $result, $post_remove_bg, $upscale, $task_uuid, $started_at );
+		$post_remove_bg = ( $want_alpha && empty( $result['native_transparent'] ) );
+		$post_upscale   = ( $upscale && empty( $result['native_transparent'] ) && ! $is_svg_output );
+		self::finalize_and_send_generation_response( $result, $post_remove_bg, $post_upscale, $task_uuid, $started_at );
 	}
 
 	/**
@@ -487,10 +492,12 @@ class AiAjaxController {
 		$target_ratio    = ( $box_w * $stage_ratio ) / max( 1.0, $box_h );
 		$trans_mode      = RunwareClient::resolve_transparency_mode( $model );
 		$want_alpha      = ( $transparent_bg || $remove_bg );
-		$will_native_bg  = ( 'vector_svg' === $trans_mode )
-			|| ( $want_alpha && in_array( $trans_mode, array( 'settings_background', 'settings_background_mode', 'prompt_rgba' ), true ) )
+		$is_svg_output   = ( 'vector_svg' === $trans_mode || 'SVG' === $output_format );
+		$will_native_bg  = $is_svg_output
+			|| ( $want_alpha && in_array( $trans_mode, array( 'settings_background', 'settings_background_mode', 'provider_background', 'prompt_rgba' ), true ) )
 			|| ( $want_alpha && 'settings_background_ref_only' === $trans_mode && 1 === count( $ref_list ) );
-		$needs_rmbg_pass = ( $remove_bg && ! $will_native_bg );
+		$needs_rmbg_pass = ( $want_alpha && ! $will_native_bg );
+		$eff_upscale     = ( $upscale && ! $will_native_bg && ! $is_svg_output );
 
 		set_transient(
 			'mr_tee_ai_task_' . md5( $task_uuid ),
@@ -498,14 +505,14 @@ class AiAjaxController {
 				'status'             => 'pending',
 				'remove_bg'          => $needs_rmbg_pass,
 				'native_transparent' => $will_native_bg,
-				'upscale'            => $upscale,
+				'upscale'            => $eff_upscale,
 				'orig_uuid'          => $task_uuid,
 				'created'            => time(),
 			),
 			15 * MINUTE_IN_SECONDS
 		);
 
-		$on_retry_uuid = static function ( $orig_uuid, $new_uuid ) use ( $needs_rmbg_pass, $will_native_bg, $upscale ) {
+		$on_retry_uuid = static function ( $orig_uuid, $new_uuid ) use ( $needs_rmbg_pass, $will_native_bg, $eff_upscale ) {
 			if ( '' !== $orig_uuid && '' !== $new_uuid && $orig_uuid !== $new_uuid ) {
 				set_transient(
 					'mr_tee_ai_task_' . md5( $orig_uuid ),
@@ -513,7 +520,7 @@ class AiAjaxController {
 						'status'             => 'pending',
 						'remove_bg'          => $needs_rmbg_pass,
 						'native_transparent' => $will_native_bg,
-						'upscale'            => $upscale,
+						'upscale'            => $eff_upscale,
 						'orig_uuid'          => $orig_uuid,
 						'redirect_uuid'      => $new_uuid,
 						'created'            => time(),
@@ -526,7 +533,7 @@ class AiAjaxController {
 						'status'             => 'pending',
 						'remove_bg'          => $needs_rmbg_pass,
 						'native_transparent' => $will_native_bg,
-						'upscale'            => $upscale,
+						'upscale'            => $eff_upscale,
 						'orig_uuid'          => $orig_uuid,
 						'created'            => time(),
 					),
@@ -553,7 +560,7 @@ class AiAjaxController {
 				'output_format'      => $output_format,
 				'task_uuid'          => $task_uuid,
 				'needs_alpha'        => $remove_bg,
-				'upscale_requested'  => $upscale,
+				'upscale_requested'  => $eff_upscale,
 				'on_retry_uuid'      => $on_retry_uuid,
 			)
 		);
@@ -562,8 +569,9 @@ class AiAjaxController {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ), 502 );
 		}
 
-		$post_remove_bg = ( $remove_bg && empty( $result['native_transparent'] ) );
-		self::finalize_and_send_generation_response( $result, $post_remove_bg, $upscale, $task_uuid, $started_at, true );
+		$post_remove_bg = ( $want_alpha && empty( $result['native_transparent'] ) );
+		$post_upscale   = ( $upscale && empty( $result['native_transparent'] ) && ! $is_svg_output );
+		self::finalize_and_send_generation_response( $result, $post_remove_bg, $post_upscale, $task_uuid, $started_at, true );
 	}
 
 	/**
@@ -893,10 +901,13 @@ class AiAjaxController {
 			set_transient( 'mr_tee_ai_task_' . md5( $u ), $meta, 15 * MINUTE_IN_SECONDS );
 		}
 
-		// Step 1: Optional 2x HD Upscale FIRST (on RGB artwork so SwinIR enhances details before alpha cutout).
-		$upscaled = false;
-		if ( $upscale ) {
-			$up_res = self::await_postprocess_result( RunwareClient::upscale_image( $image_url, 2, ( $remove_bg || $native_transparent ) ), 4 );
+		// Step 1: Optional 2x HD Upscale FIRST (on opaque RGB artwork before alpha cutout; never on SVG vector or native-transparent PNGs so alpha is preserved intact).
+		$is_svg_res = ( ( ! empty( $result['output_format'] ) && 'SVG' === strtoupper( (string) $result['output_format'] ) )
+			|| 0 === stripos( $image_url, 'data:image/svg+xml' )
+			|| (bool) preg_match( '/\.svg(\?|$)/i', $image_url ) );
+		$upscaled   = false;
+		if ( $upscale && ! $is_svg_res && ! $native_transparent ) {
+			$up_res = self::await_postprocess_result( RunwareClient::upscale_image( $image_url, 2, $remove_bg ), 4 );
 			if ( ! is_wp_error( $up_res ) && ! empty( $up_res['image_url'] ) ) {
 				$image_url = (string) $up_res['image_url'];
 				$upscaled  = true;
@@ -908,9 +919,9 @@ class AiAjaxController {
 			}
 		}
 
-		// Step 2: Optional post-process transparent background removal (skipped when model generated native alpha!).
-		$bg_removed = $native_transparent;
-		if ( $remove_bg && ! $native_transparent ) {
+		// Step 2: Optional post-process transparent background removal (skipped when model generated native alpha or SVG!).
+		$bg_removed = ( $native_transparent || $is_svg_res );
+		if ( $remove_bg && ! $native_transparent && ! $is_svg_res ) {
 			$bg_res = self::await_postprocess_result( RunwareClient::remove_background( $image_url ), 3 );
 			if ( ! is_wp_error( $bg_res ) && ! empty( $bg_res['image_url'] ) ) {
 				$image_url  = (string) $bg_res['image_url'];

@@ -138,6 +138,23 @@ class RunwareClient {
 	}
 
 	/**
+	 * Determine whether a model's detected Runware spec confirms it is strictly Text-to-Image-only (accepts zero reference images).
+	 *
+	 * @param array<string, mixed> $model Model entry.
+	 * @return bool
+	 */
+	public static function is_text_to_image_only( array $model ) {
+		$spec = ( ! empty( $model['spec'] ) && is_array( $model['spec'] ) ) ? $model['spec'] : array();
+		if ( empty( $spec ) ) {
+			return false;
+		}
+		$in_key = isset( $spec['input_key'] ) ? strtolower( trim( (string) $spec['input_key'] ) ) : '';
+		return ( '' === $in_key || 'none' === $in_key )
+			&& array_key_exists( 'max_refs', $spec )
+			&& 0 === (int) $spec['max_refs'];
+	}
+
+	/**
 	 * Execute an AI image generation / multi-reference swap task on Runware.
 	 *
 	 * @param array<string, mixed> $params {
@@ -177,10 +194,11 @@ class RunwareClient {
 		}
 
 		$prompt   = isset( $params['prompt'] ) ? trim( (string) $params['prompt'] ) : '';
-		$raw_refs = ! empty( $params['reference_images'] ) && is_array( $params['reference_images'] )
+		$t2i_only = self::is_text_to_image_only( $model );
+		$raw_refs = ( ! $t2i_only && ! empty( $params['reference_images'] ) && is_array( $params['reference_images'] ) )
 			? array_values( $params['reference_images'] )
 			: array();
-		$ref_meta = ! empty( $params['reference_meta'] ) && is_array( $params['reference_meta'] )
+		$ref_meta = ( ! $t2i_only && ! empty( $params['reference_meta'] ) && is_array( $params['reference_meta'] ) )
 			? array_values( $params['reference_meta'] )
 			: array();
 
@@ -272,24 +290,27 @@ class RunwareClient {
 		$upscale_requested  = ! empty( $params['upscale_requested'] );
 
 		// Determine if this model can satisfy transparent background natively in a single API call.
-		$trans_mode            = self::resolve_transparency_mode( $model );
-		$want_transparent      = ( $transparent_bg || $needs_alpha );
-		$can_native_trans      = false;
-		if ( 'vector_svg' === $trans_mode ) {
+		$trans_mode       = self::resolve_transparency_mode( $model );
+		$want_transparent = ( $transparent_bg || $needs_alpha );
+		$is_svg_output    = ( 'vector_svg' === $trans_mode || 'SVG' === $output_format );
+		$can_native_trans = false;
+		if ( $is_svg_output ) {
 			$can_native_trans = true;
 		} elseif ( $want_transparent ) {
-			if ( in_array( $trans_mode, array( 'settings_background', 'settings_background_mode', 'prompt_rgba' ), true ) ) {
+			if ( in_array( $trans_mode, array( 'settings_background', 'settings_background_mode', 'provider_background', 'prompt_rgba' ), true ) ) {
 				$can_native_trans = true;
 			} elseif ( 'settings_background_ref_only' === $trans_mode && 1 === count( $refs ) ) {
 				$can_native_trans = true;
 			}
 		}
 
-		// When native transparency handles cutout directly and no upscale is requested, skip URL roundtrip!
-		$has_postprocess = isset( $params['has_postprocess'] )
+		// When native transparency/SVG handles output directly, skip SwinIR RGB upscale & RMBG so inline base64/dataURI fast path stays active!
+		// When transparency was requested but native alpha cannot run (e.g. Seedream 5.0 with 2+ refs), keep URL mode for fallback RMBG.
+		$effective_upscale = ( $upscale_requested && ! $can_native_trans && ! $is_svg_output );
+		$has_postprocess   = isset( $params['has_postprocess'] )
 			? (bool) $params['has_postprocess']
-			: ( $upscale_requested || ( $needs_alpha && ! $can_native_trans ) );
-		if ( $can_native_trans && ! $upscale_requested ) {
+			: ( $effective_upscale || ( $want_transparent && ! $can_native_trans ) );
+		if ( $can_native_trans || $is_svg_output ) {
 			$has_postprocess = false;
 		}
 
@@ -693,21 +714,46 @@ class RunwareClient {
 		$inline_fast = ( ! $has_postprocess );
 		$output_type = $inline_fast ? ( 'SVG' === $out_format ? 'dataURI' : 'base64Data' ) : 'URL';
 
+		$is_image_vectorizer = ( 'vectorize' === $task_type && 'inputs.image' === (string) ( $spec['input_key'] ?? '' ) );
+
 		$task = array(
-			'taskType'       => $task_type,
-			'taskUUID'       => $task_uuid,
-			'model'          => $air_id,
-			'positivePrompt' => $final_prompt,
-			'numberResults'  => 1,
-			'outputType'     => $output_type,
-			'outputFormat'   => $out_format,
-			'includeCost'    => true,
+			'taskType'     => $task_type,
+			'taskUUID'     => $task_uuid,
+			'model'        => $air_id,
+			'outputType'   => $output_type,
+			'outputFormat' => $out_format,
+			'includeCost'  => true,
 		);
+		if ( ! $is_image_vectorizer ) {
+			$task['positivePrompt'] = $final_prompt;
+		}
+		if ( 'vectorize' !== $task_type ) {
+			$task['numberResults'] = 1;
+		}
 		if ( $has_out_quality && in_array( $out_format, array( 'JPG', 'WEBP' ), true ) ) {
 			$task['outputQuality'] = ( 'WEBP' === $out_format ) ? 95 : 96;
 		}
 
+		// Slice references safely if model spec caps max_refs (keeping admin ref #1 and customer photo last).
+		// On confirmed Text-to-Image-ONLY models (spec present, input_key none/empty, max_refs === 0), strip refs BEFORE sizing checks so Runware never returns HTTP 400.
+		$effective_refs = $refs;
+		if ( self::is_text_to_image_only( $model ) ) {
+			$effective_refs = array();
+		} else {
+			$max_refs = ! empty( $spec['max_refs'] ) ? (int) $spec['max_refs'] : 0;
+			if ( $max_refs > 0 && count( $effective_refs ) > $max_refs ) {
+				if ( 1 === $max_refs ) {
+					$effective_refs = array( $effective_refs[ count( $effective_refs ) - 1 ] );
+				} else {
+					$head           = array_slice( $effective_refs, 0, $max_refs - 1 );
+					$head[]         = $effective_refs[ count( $effective_refs ) - 1 ];
+					$effective_refs = $head;
+				}
+			}
+		}
+
 		// Determine output sizing: NEVER send `resolution` AND `width`/`height` together.
+		// Pure image-to-SVG vectorizers (recraft:1@1, picsart:1@1) preserve input dimensions and reject width/height.
 		$res_enum          = ( ! empty( $spec['resolution_enum'] ) && is_array( $spec['resolution_enum'] ) ) ? $spec['resolution_enum'] : array();
 		$res_requires_refs = ! empty( $spec['resolution_requires_refs'] );
 		$ref_only_res      = ( ! empty( $spec['ref_only_resolutions'] ) && is_array( $spec['ref_only_resolutions'] ) ) ? $spec['ref_only_resolutions'] : array();
@@ -720,38 +766,29 @@ class RunwareClient {
 				&& in_array( $upper_quality, array( '0.5K', '0.75K', '1K', '1.5K', '2K', '3K', '4K', '8K' ), true );
 		}
 		if ( $is_valid_res_tier ) {
-			if ( ( $res_requires_refs || in_array( $upper_quality, $ref_only_res, true ) ) && empty( $refs ) ) {
+			if ( ( $res_requires_refs || in_array( $upper_quality, $ref_only_res, true ) ) && empty( $effective_refs ) ) {
 				$is_valid_res_tier = false;
 			}
 		}
 
-		if ( 'custom_dim' === $size_mode ) {
-			list( $cw, $ch ) = self::resolve_explicit_dimensions( $model, $dimension_override, $custom_width, $custom_height, $target_ratio, $upper_quality );
-			$task['width']   = $cw;
-			$task['height']  = $ch;
-		} elseif ( 'match_reference' === $size_mode && ! empty( $refs ) && $is_valid_res_tier ) {
-			$task['resolution'] = $upper_quality;
-		} else {
-			list( $w, $h )  = self::resolve_dimensions( $model, $provider, $air_id, $target_ratio, $main_quality );
-			$task['width']  = $w;
-			$task['height'] = $h;
-		}
-
-		// Slice references safely if model spec caps max_refs (keeping admin ref #1 and customer photo last).
-		$effective_refs = $refs;
-		$max_refs       = ! empty( $spec['max_refs'] ) ? (int) $spec['max_refs'] : 0;
-		if ( $max_refs > 0 && count( $effective_refs ) > $max_refs ) {
-			if ( 1 === $max_refs ) {
-				$effective_refs = array( $effective_refs[ count( $effective_refs ) - 1 ] );
+		if ( ! $is_image_vectorizer ) {
+			if ( 'custom_dim' === $size_mode ) {
+				list( $cw, $ch ) = self::resolve_explicit_dimensions( $model, $dimension_override, $custom_width, $custom_height, $target_ratio, $upper_quality );
+				$task['width']   = $cw;
+				$task['height']  = $ch;
+			} elseif ( 'match_reference' === $size_mode && ! empty( $effective_refs ) && $is_valid_res_tier ) {
+				$task['resolution'] = $upper_quality;
 			} else {
-				$head           = array_slice( $effective_refs, 0, $max_refs - 1 );
-				$head[]         = $effective_refs[ count( $effective_refs ) - 1 ];
-				$effective_refs = $head;
+				list( $w, $h )  = self::resolve_dimensions( $model, $provider, $air_id, $target_ratio, $main_quality );
+				$task['width']  = $w;
+				$task['height'] = $h;
 			}
 		}
 
 		// Attach reference images per model's detected Runware `input_key` (or heuristic fallback).
-		if ( ! empty( $effective_refs ) && 'SVG' !== $out_format ) {
+		// Note: T2I-only SVG models (e.g. recraft:v4@vector) already stripped `$effective_refs` via `is_text_to_image_only()`,
+		// while ref-capable SVG/vectorize models (recraft:1@1, picsart:1@1, ideogram:vector@1.0, gpt-image@2.6-flare) receive their exact inputs.
+		if ( ! empty( $effective_refs ) ) {
 			$input_key = ! empty( $spec['input_key'] ) ? (string) $spec['input_key'] : '';
 			if ( 'inputs.referenceImages' === $input_key ) {
 				$task['inputs'] = array( 'referenceImages' => $effective_refs );
@@ -760,6 +797,11 @@ class RunwareClient {
 				$task['strength'] = 0.75;
 			} elseif ( 'inputs.image' === $input_key ) {
 				$task['inputs'] = array( 'image' => $effective_refs[ count( $effective_refs ) - 1 ] );
+			} elseif ( 'referenceImages' === $input_key ) {
+				$task['referenceImages'] = $effective_refs;
+			} elseif ( 'seedImage' === $input_key ) {
+				$task['seedImage'] = $effective_refs[ count( $effective_refs ) - 1 ];
+				$task['strength']  = 0.75;
 			} elseif ( 'inputs' === $ref_format ) {
 				$task['inputs'] = array( 'referenceImages' => $effective_refs );
 			} else {
@@ -801,6 +843,11 @@ class RunwareClient {
 					$task['settings'] = array();
 				}
 				$task['settings']['backgroundMode'] = 'transparent';
+			} elseif ( 'provider_background' === $trans_mode && ! empty( $spec['transparency_path'] ) ) {
+				$t_segs = explode( '.', (string) $spec['transparency_path'] );
+				if ( count( $t_segs ) === 3 && 'providerSettings' === $t_segs[0] ) {
+					$task['providerSettings'][ $t_segs[1] ][ $t_segs[2] ] = 'transparent';
+				}
 			}
 		}
 

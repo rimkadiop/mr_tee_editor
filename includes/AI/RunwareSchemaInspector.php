@@ -534,6 +534,18 @@ class RunwareSchemaInspector {
 
 		$bg_vals      = self::extract_string_options( $settings_props['background'] ?? null );
 		$bg_mode_vals = self::extract_string_options( $settings_props['backgroundMode'] ?? null );
+		$prov_bg_path = '';
+		$prov_bg_vals = array();
+		if ( ! in_array( 'transparent', $bg_vals, true ) && ! in_array( 'transparent', $bg_mode_vals, true ) ) {
+			foreach ( $prov_props as $vendor => $vnode ) {
+				$vbg = self::extract_string_options( $vnode['properties']['background'] ?? null );
+				if ( in_array( 'transparent', $vbg, true ) ) {
+					$prov_bg_path = 'providerSettings.' . $vendor . '.background';
+					$prov_bg_vals = $vbg;
+					break;
+				}
+			}
+		}
 
 		if ( in_array( 'transparent', $bg_vals, true ) ) {
 			$supports_transparency = true;
@@ -543,6 +555,10 @@ class RunwareSchemaInspector {
 			$supports_transparency = true;
 			$transparency_mode     = 'settings_background_mode';
 			$transparency_values   = $bg_mode_vals;
+		} elseif ( '' !== $prov_bg_path ) {
+			$supports_transparency = true;
+			$transparency_mode     = 'provider_background';
+			$transparency_values   = $prov_bg_vals;
 		} elseif ( array( 'SVG' ) === $output_formats || 'vectorize' === $task_type ) {
 			$supports_transparency = true;
 			$transparency_mode     = 'vector_svg';
@@ -726,6 +742,7 @@ class RunwareSchemaInspector {
 			'ratio_max'                 => $ratio_max,
 			'supports_transparency'     => $supports_transparency,
 			'transparency_mode'         => $transparency_mode,
+			'transparency_path'         => $prov_bg_path,
 			'transparency_values'       => $transparency_values,
 			'transparency_formats'      => $trans_formats,
 			'input_key'                 => $input_key,

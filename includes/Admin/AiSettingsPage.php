@@ -399,6 +399,8 @@ class AiSettingsPage {
 								<?php endif; ?>
 								<?php if ( $max_refs > 0 ) : ?>
 									<span class="mr-tee-ai-cap-chip"><?php echo esc_html( sprintf( __( 'Max %d réf.', 'mr-tee-editor' ), $max_refs ) ); ?></span>
+								<?php elseif ( $has_spec && ( empty( $spec['input_key'] ) || 'none' === $spec['input_key'] ) ) : ?>
+									<span class="mr-tee-ai-cap-chip"><?php esc_html_e( 'Text-to-Image', 'mr-tee-editor' ); ?></span>
 								<?php endif; ?>
 								<?php if ( $has_spec ) : ?>
 									<span class="mr-tee-ai-cap-chip">

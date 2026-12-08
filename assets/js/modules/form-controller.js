@@ -1851,7 +1851,7 @@ export class FormController {
 
 		// Lazily load AI image field controller ONLY when this product actually has an AI image field.
 		if (this.container.querySelector('.mr-tee-ai-field-card')) {
-			import('./ai-field-controller.js?v=2.7.4')
+			import('./ai-field-controller.js?v=2.8.1')
 				.then((mod) => {
 					if (mod && typeof mod.bindAiImageFields === 'function') {
 						mod.bindAiImageFields(this.container, this.store, this);

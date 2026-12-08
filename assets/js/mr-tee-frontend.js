@@ -12,7 +12,7 @@ import { StateStore } from './modules/state-store.js?v=2.7.4';
 import { SceneGraphEngine } from './modules/scene-graph-engine.js?v=2.7.4';
 import { SvgRenderer } from './modules/svg-renderer.js?v=2.7.4';
 import { GalleryStage } from './modules/gallery-stage.js?v=2.7.4';
-import { FormController } from './modules/form-controller.js?v=2.7.4';
+import { FormController } from './modules/form-controller.js?v=2.8.1';
 
 window.mrTeeSvgRenderer = SvgRenderer;
 window.mrTeeSceneGraphEngine = SceneGraphEngine;

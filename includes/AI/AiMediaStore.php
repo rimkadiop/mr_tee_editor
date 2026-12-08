@@ -163,14 +163,16 @@ class AiMediaStore {
 			}
 		}
 
+		$min_edge          = 256;
 		$needs_exif_rotate = in_array( $exif_orientation, array( 3, 6, 8 ), true );
+		$too_small         = ( $w < $min_edge || $h < $min_edge );
 
-		// If already compact (<= 450 KB, within max_edge, and upright), pass directly without redundant GD re-encoding.
-		if ( ! $needs_exif_rotate && $w <= $max_edge && $h <= $max_edge && strlen( $raw_bytes ) <= 460800 && in_array( $mime, array( 'image/jpeg', 'image/png', 'image/webp' ), true ) ) {
+		// If already compact (<= 450 KB, within [min_edge..max_edge], and upright), pass directly without redundant GD re-encoding.
+		if ( ! $needs_exif_rotate && ! $too_small && $w <= $max_edge && $h <= $max_edge && strlen( $raw_bytes ) <= 460800 && in_array( $mime, array( 'image/jpeg', 'image/png', 'image/webp' ), true ) ) {
 			return 'data:' . $mime . ';base64,' . base64_encode( $raw_bytes ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
 		}
 
-		// Re-encode / downscale / auto-orient via GD when available.
+		// Re-encode / downscale / upscale tiny thumbnails / auto-orient via GD when available.
 		if ( function_exists( 'imagecreatefromstring' ) ) {
 			$src = @imagecreatefromstring( $raw_bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			if ( $src ) {
@@ -185,9 +187,14 @@ class AiMediaStore {
 					}
 				}
 
-				$scale         = min( 1.0, $max_edge / max( 1, max( $w, $h ) ) );
-				$dst_w         = max( 1, (int) round( $w * $scale ) );
-				$dst_h         = max( 1, (int) round( $h * $scale ) );
+				$scale = 1.0;
+				if ( max( $w, $h ) > $max_edge ) {
+					$scale = $max_edge / max( 1, max( $w, $h ) );
+				} elseif ( min( $w, $h ) < $min_edge ) {
+					$scale = min( $max_edge / max( 1, max( $w, $h ) ), $min_edge / max( 1, min( $w, $h ) ) );
+				}
+				$dst_w          = max( 128, min( $max_edge, (int) round( $w * $scale ) ) );
+				$dst_h          = max( 128, min( $max_edge, (int) round( $h * $scale ) ) );
 				$preserve_alpha = in_array( $mime, array( 'image/png', 'image/webp' ), true );
 
 				$dst = imagecreatetruecolor( $dst_w, $dst_h );

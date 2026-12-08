@@ -325,11 +325,15 @@ class AiAjaxController {
 				'task_uuid'          => $task_uuid,
 				'needs_alpha'        => $remove_bg,
 				'upscale_requested'  => $eff_upscale,
+				'prefer_async'       => true,
 				'on_retry_uuid'      => $on_retry_uuid,
 			)
 		);
 
 		if ( is_wp_error( $result ) ) {
+			if ( defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG ) {
+				error_log( '[MrTee AI] storefront generate error (' . $result->get_error_code() . ', model=' . ( $model['air_id'] ?? '' ) . '): ' . $result->get_error_message() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			}
 			wp_send_json_error( array( 'message' => self::friendly_storefront_error( $result ) ), 502 );
 		}
 
@@ -408,6 +412,9 @@ class AiAjaxController {
 
 		$result = RunwareClient::poll_task( $poll_uuid );
 		if ( is_wp_error( $result ) ) {
+			if ( defined( 'WP_DEBUG_LOG' ) && WP_DEBUG_LOG ) {
+				error_log( '[MrTee AI] poll_task error (' . $result->get_error_code() . ', uuid=' . $poll_uuid . '): ' . $result->get_error_message() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			}
 			wp_send_json_error( array( 'message' => $valid_admin ? $result->get_error_message() : self::friendly_storefront_error( $result ) ), 502 );
 		}
 
@@ -561,6 +568,7 @@ class AiAjaxController {
 				'task_uuid'          => $task_uuid,
 				'needs_alpha'        => $remove_bg,
 				'upscale_requested'  => $eff_upscale,
+				'prefer_async'       => true,
 				'on_retry_uuid'      => $on_retry_uuid,
 			)
 		);

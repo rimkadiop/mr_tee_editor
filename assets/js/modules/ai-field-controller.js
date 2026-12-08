@@ -16,9 +16,10 @@ import { SvgRenderer } from './svg-renderer.js?v=2.7.4';
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 const CLIENT_RESIZE_MAX_EDGE = 1024;
+const CLIENT_RESIZE_MIN_EDGE = 256;
 const CLIENT_COMPRESS_MIN_BYTES = 220 * 1024;
-const POLL_DELAYS_MS = [900, 1300, 1800, 2200];
-const MAX_POLL_ATTEMPTS = 50;
+const POLL_DELAYS_MS = [1200, 1800, 2200, 2500];
+const MAX_POLL_ATTEMPTS = 75;
 
 const SVG_PLACEHOLDER_AI = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10.7l-5.8 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9L12 3z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/></svg>';
 const SVG_SPARKLE_ICON = '<svg class="mr-tee-ai-btn-sparkle" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.1 6.4L20.5 10.5l-6.4 2.1L12 19l-2.1-6.4-6.4-2.1 6.4-2.1L12 2z"/><path d="M19 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3z"/></svg>';
@@ -47,15 +48,16 @@ function isAllowedPhotoFile(file) {
 }
 
 /**
- * Downscale large mobile camera photos client-side (<= 1024px JPEG q0.84) before upload
- * so 10 MB phone photos become ~110 KB and transfer in <0.25 s on mobile 4G.
+ * Normalize mobile camera photos & thumbnails client-side into [256..1024px]
+ * so tiny profile pictures never fail Runware's 128px minimum and 10 MB phone photos
+ * transfer in <0.25 s on mobile 4G.
  *
  * @param {File} file
  * @returns {Promise<Blob>}
  */
 function compressPhotoForAiUpload(file) {
 	return new Promise((resolve) => {
-		if (!file || file.size <= CLIENT_COMPRESS_MIN_BYTES) {
+		if (!file) {
 			resolve(file);
 			return;
 		}
@@ -70,9 +72,20 @@ function compressPhotoForAiUpload(file) {
 					resolve(file);
 					return;
 				}
-				const scale = Math.min(1, CLIENT_RESIZE_MAX_EDGE / Math.max(w, h));
-				const dstW = Math.max(1, Math.round(w * scale));
-				const dstH = Math.max(1, Math.round(h * scale));
+				const tooBig = Math.max(w, h) > CLIENT_RESIZE_MAX_EDGE;
+				const tooSmall = Math.min(w, h) < CLIENT_RESIZE_MIN_EDGE;
+				if (!tooBig && !tooSmall && file.size <= CLIENT_COMPRESS_MIN_BYTES) {
+					resolve(file);
+					return;
+				}
+				let scale = 1;
+				if (tooBig) {
+					scale = CLIENT_RESIZE_MAX_EDGE / Math.max(w, h);
+				} else if (tooSmall) {
+					scale = Math.min(CLIENT_RESIZE_MAX_EDGE / Math.max(w, h), CLIENT_RESIZE_MIN_EDGE / Math.min(w, h));
+				}
+				const dstW = Math.max(128, Math.min(CLIENT_RESIZE_MAX_EDGE, Math.round(w * scale)));
+				const dstH = Math.max(128, Math.min(CLIENT_RESIZE_MAX_EDGE, Math.round(h * scale)));
 				const canvas = document.createElement('canvas');
 				canvas.width = dstW;
 				canvas.height = dstH;

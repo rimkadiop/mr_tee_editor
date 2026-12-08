@@ -2904,9 +2904,9 @@
 					}
 
 					if (shouldPoll && !resultData) {
-						$status.removeClass('is-error is-ok').addClass('is-loading').text('⏳ Finalisation de l\'image IA...');
-						const adminPollDelays = [900, 1300, 1800, 2200];
-						for (let attempt = 0; attempt < 50; attempt++) {
+						$status.removeClass('is-error is-ok').addClass('is-loading').text('⏳ Génération IA en cours...');
+						const adminPollDelays = [1200, 1800, 2200, 2500];
+						for (let attempt = 0; attempt < 75; attempt++) {
 							const delayMs = adminPollDelays[Math.min(attempt, adminPollDelays.length - 1)];
 							await new Promise((r) => setTimeout(r, delayMs));
 							const pfd = new FormData();

@@ -352,6 +352,7 @@ class RunwareClient {
 			'custom_height'      => $custom_height,
 			'output_format'      => $output_format,
 			'has_postprocess'    => $has_postprocess,
+			'prefer_async'       => ! empty( $params['prefer_async'] ),
 		);
 
 		$task = self::build_inference_task( $build_ctx );
@@ -471,6 +472,14 @@ class RunwareClient {
 					$task['width']   = $fw;
 					$task['height']  = $fh;
 				}
+				$task['taskUUID'] = wp_generate_uuid4();
+				$task_uuid        = $task['taskUUID'];
+				$notify_retry_uuid( $task_uuid );
+				$response         = self::post_tasks( array( $task ), $api_key, 95, $task_uuid );
+				$retried          = true;
+			} elseif ( in_array( $response->get_error_code(), array( 'runware_http_error', 'runware_invalid_json', 'runware_http_status' ), true ) || false !== strpos( $err_msg, 'overloaded' ) || false !== strpos( $err_msg, 'temporarily' ) || false !== strpos( $err_msg, 'internal server' ) || false !== strpos( $err_msg, 'bad gateway' ) ) {
+				// Single automatic retry after brief backoff on transient Runware/network 5xx blips.
+				sleep( 1 );
 				$task['taskUUID'] = wp_generate_uuid4();
 				$task_uuid        = $task['taskUUID'];
 				$notify_retry_uuid( $task_uuid );
@@ -715,6 +724,14 @@ class RunwareClient {
 		$output_type = $inline_fast ? ( 'SVG' === $out_format ? 'dataURI' : 'base64Data' ) : 'URL';
 
 		$is_image_vectorizer = ( 'vectorize' === $task_type && 'inputs.image' === (string) ( $spec['input_key'] ?? '' ) );
+		$prefer_async        = ! empty( $ctx['prefer_async'] );
+		$is_slow_model       = (
+			'runware:108@22' === $air_lower
+			|| 'runware:400@1' === $air_lower
+			|| 'runware:400@3' === $air_lower
+			|| 'runware:106@1' === $air_lower
+			|| 0 === strpos( $air_lower, 'openai:' )
+		);
 
 		$task = array(
 			'taskType'     => $task_type,
@@ -724,6 +741,9 @@ class RunwareClient {
 			'outputFormat' => $out_format,
 			'includeCost'  => true,
 		);
+		if ( $prefer_async && $is_slow_model ) {
+			$task['deliveryMethod'] = 'async';
+		}
 		if ( ! $is_image_vectorizer ) {
 			$task['positivePrompt'] = $final_prompt;
 		}

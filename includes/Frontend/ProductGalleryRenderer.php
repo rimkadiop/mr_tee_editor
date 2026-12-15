@@ -950,6 +950,73 @@ class ProductGalleryRenderer {
 						<line x1="3" y1="21" x2="10" y2="14"/>
 					</svg>
 				</button>
+
+				<?php
+				$p3d         = ! empty( $config['preview_3d'] ) && is_array( $config['preview_3d'] ) ? $config['preview_3d'] : array();
+				$p3d_enabled = ! empty( $p3d['enabled'] );
+				$p3d_label   = ! empty( $p3d['button_label'] ) ? (string) $p3d['button_label'] : __( 'Aperçu 3D', 'mr-tee-editor' );
+				?>
+				<?php if ( $p3d_enabled ) : ?>
+					<div class="mr-tee-3d-footer-bar">
+						<button
+							type="button"
+							class="mr-tee-3d-toggle-btn"
+							aria-expanded="false"
+							aria-controls="mr-tee-3d-stage"
+						>
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+								<path d="M12 2L3 7l9 5 9-5-9-5z"/>
+								<path d="M3 7v10l9 5 9-5V7"/>
+								<line x1="12" y1="12" x2="12" y2="22"/>
+							</svg>
+							<span><?php echo esc_html( $p3d_label ); ?></span>
+						</button>
+					</div>
+
+					<div class="mr-tee-3d-stage" id="mr-tee-3d-stage" hidden role="region" aria-label="<?php esc_attr_e( 'Aperçu 3D interactif', 'mr-tee-editor' ); ?>">
+						<div class="mr-tee-3d-canvas-host"></div>
+
+						<div class="mr-tee-3d-topbar">
+							<button
+								type="button"
+								class="mr-tee-3d-ctrl-btn mr-tee-3d-spin-btn is-active"
+								aria-pressed="true"
+								title="<?php esc_attr_e( 'Activer / mettre en pause la rotation', 'mr-tee-editor' ); ?>"
+								aria-label="<?php esc_attr_e( 'Rotation automatique', 'mr-tee-editor' ); ?>"
+							>
+								<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+									<polyline points="21 3 21 9 15 9"/>
+								</svg>
+							</button>
+							<button
+								type="button"
+								class="mr-tee-3d-ctrl-btn mr-tee-3d-reset-btn"
+								title="<?php esc_attr_e( 'Recentrer la vue 3D', 'mr-tee-editor' ); ?>"
+								aria-label="<?php esc_attr_e( 'Recentrer la vue 3D', 'mr-tee-editor' ); ?>"
+							>
+								<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<polyline points="1 4 1 10 7 10"/>
+									<path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+								</svg>
+							</button>
+						</div>
+
+						<div class="mr-tee-3d-loader" hidden>
+							<span class="mr-tee-3d-spinner" aria-hidden="true"></span>
+							<span><?php esc_html_e( 'Chargement 3D...', 'mr-tee-editor' ); ?></span>
+						</div>
+
+						<div class="mr-tee-3d-error" hidden role="alert"></div>
+
+						<div class="mr-tee-3d-bottombar">
+							<span class="mr-tee-3d-hint"><?php esc_html_e( 'Glissez pour pivoter à 360°', 'mr-tee-editor' ); ?></span>
+							<button type="button" class="mr-tee-3d-close-btn">
+								← <?php esc_html_e( 'Vue 2D', 'mr-tee-editor' ); ?>
+							</button>
+						</div>
+					</div>
+				<?php endif; ?>
 			</div>
 
 			<?php if ( $slide_count > 1 ) : ?>

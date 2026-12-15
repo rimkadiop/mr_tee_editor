@@ -799,6 +799,9 @@ export class FormController {
 							} else {
 								window.mrTeeApp.renderSceneGraph(sideId);
 							}
+							if (window.mrTeeApp.preview3d && window.mrTeeApp.preview3d.isOpen) {
+								window.mrTeeApp.preview3d.scheduleTextureUpdate(40);
+							}
 						}
 					}).catch(() => {});
 				}

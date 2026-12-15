@@ -385,6 +385,14 @@ export class DedicatedGallery {
 
 		const fullscreenHtml = `<button type="button" class="mr-tee-gallery-fullscreen-btn" aria-label="${DedicatedGallery.escHtml(i18n.fullscreen || 'Agrandir l\'aperçu')}" title="${DedicatedGallery.escHtml(i18n.fullscreen || 'Agrandir l\'aperçu')}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>`;
 
+		const p3d = (this.config && this.config.preview_3d) || {};
+		let preview3dHtml = '';
+		if (p3d.enabled) {
+			const p3dLabel = p3d.button_label || i18n.preview3dLabel || 'Aperçu 3D';
+			preview3dHtml = `<div class="mr-tee-3d-footer-bar"><button type="button" class="mr-tee-3d-toggle-btn" aria-expanded="false" aria-controls="mr-tee-3d-stage"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 7v10l9 5 9-5V7"/><line x1="12" y1="12" x2="12" y2="22"/></svg><span>${DedicatedGallery.escHtml(p3dLabel)}</span></button></div>` +
+				`<div class="mr-tee-3d-stage" id="mr-tee-3d-stage" hidden role="region" aria-label="${DedicatedGallery.escHtml(p3dLabel)}"><div class="mr-tee-3d-canvas-host"></div><div class="mr-tee-3d-topbar"><button type="button" class="mr-tee-3d-ctrl-btn mr-tee-3d-spin-btn is-active" aria-pressed="true" aria-label="Rotation automatique"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button><button type="button" class="mr-tee-3d-ctrl-btn mr-tee-3d-reset-btn" aria-label="Recentrer"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button></div><div class="mr-tee-3d-loader" hidden><span class="mr-tee-3d-spinner" aria-hidden="true"></span><span>${DedicatedGallery.escHtml(i18n.preview3dLoading || 'Chargement 3D...')}</span></div><div class="mr-tee-3d-error" hidden role="alert"></div><div class="mr-tee-3d-bottombar"><span class="mr-tee-3d-hint">${DedicatedGallery.escHtml(i18n.preview3dHint || 'Glissez pour pivoter à 360°')}</span><button type="button" class="mr-tee-3d-close-btn">← ${DedicatedGallery.escHtml(i18n.preview3dBack || 'Vue 2D')}</button></div></div>`;
+		}
+
 		let thumbsHtml = '';
 		if (showThumbStrip) {
 			const thumbItems = rawSlides.map((s, idx) => {
@@ -400,7 +408,7 @@ export class DedicatedGallery {
 		wrapper.setAttribute('data-product-id', String(data.productId || 0));
 		wrapper.setAttribute('data-columns', '4');
 		wrapper.setAttribute('data-slide-count', String(count));
-		wrapper.innerHTML = `<div class="mr-tee-gallery-viewport"><div class="mr-tee-gallery-track">${slidesHtml}</div>${arrowsHtml}${fullscreenHtml}</div>${pillsHtml}${thumbsHtml}`;
+		wrapper.innerHTML = `<div class="mr-tee-gallery-viewport"><div class="mr-tee-gallery-track">${slidesHtml}</div>${arrowsHtml}${fullscreenHtml}${preview3dHtml}</div>${pillsHtml}${thumbsHtml}`;
 
 		// Preserve outer theme layout classes if replacing a .woocommerce-product-gallery node directly
 		if (container.classList.contains('woocommerce-product-gallery')) {
@@ -575,7 +583,8 @@ export class DedicatedGallery {
 		let activePointerId = null;
 
 		const isControlTarget = (target) => Boolean(
-			target && target.closest && target.closest('.mr-tee-gallery-arrow, .mr-tee-gallery-fullscreen-btn, button, a')
+			(this.root && this.root.classList.contains('is-3d-open'))
+			|| (target && target.closest && target.closest('.mr-tee-gallery-arrow, .mr-tee-gallery-fullscreen-btn, .mr-tee-3d-stage, .mr-tee-3d-footer-bar, .mr-tee-3d-toggle-btn, button, a'))
 		);
 
 		const startDrag = (clientX, clientY) => {

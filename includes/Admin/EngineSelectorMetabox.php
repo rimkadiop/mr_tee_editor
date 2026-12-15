@@ -141,15 +141,22 @@ class EngineSelectorMetabox {
 			<!-- Mr. Tee Editor Configuration Settings (Disabled & Hidden when engine !== mr_tee_editor) -->
 			<div id="mr-tee-settings-panel" class="mr-tee-settings-panel" style="<?php echo $is_mr_tee ? '' : 'display:none;'; ?>">
 				<fieldset id="mr-tee-settings-fieldset" class="mr-tee-settings-fieldset" <?php disabled( ! $is_mr_tee ); ?>>
-					<!-- Compact Top Navigation Row: 4 Tabs + Dirty Indicator + Inline Preset Loader -->
+					<!-- Compact Top Navigation Row: 5 Tabs + Dirty Indicator + Inline Preset Loader -->
 					<?php
 					$ai_models_list = AiRegistry::get_models();
 					$can_manage_ai  = current_user_can( 'manage_woocommerce' ) || current_user_can( 'manage_options' );
+					$preview_3d     = SceneGraphSchema::normalize_preview_3d_config( isset( $config['preview_3d'] ) ? $config['preview_3d'] : array() );
+					$p3d_enabled    = ! empty( $preview_3d['enabled'] );
+					$preview_views  = ( ! empty( $config['preview_views'] ) && is_array( $config['preview_views'] ) ) ? array_values( $config['preview_views'] ) : array();
 					?>
 					<div class="mr-tee-topbar">
 						<div class="mr-tee-tabs-nav" role="tablist" aria-label="<?php esc_attr_e( 'Sections du configurateur', 'mr-tee-editor' ); ?>">
 							<button type="button" id="mr-tee-tab-btn-stage" class="mr-tee-tab-btn is-active" data-tab="tab-stage" role="tab" aria-selected="true" aria-controls="tab-stage">
 								<span aria-hidden="true">🎨</span> <?php esc_html_e( 'Studio Visuel', 'mr-tee-editor' ); ?>
+							</button>
+							<button type="button" id="mr-tee-tab-btn-3d" class="mr-tee-tab-btn" data-tab="tab-3d" role="tab" aria-selected="false" aria-controls="tab-3d">
+								<span aria-hidden="true">🧊</span> <?php esc_html_e( 'Aperçu 3D', 'mr-tee-editor' ); ?>
+								<span class="mr-tee-tab-count mr-tee-tab-3d-badge <?php echo $p3d_enabled ? 'is-on' : ''; ?>" id="mr-tee-tab-3d-badge"><?php echo $p3d_enabled ? esc_html__( 'ON', 'mr-tee-editor' ) : esc_html__( 'OFF', 'mr-tee-editor' ); ?></span>
 							</button>
 							<button type="button" id="mr-tee-tab-btn-fonts" class="mr-tee-tab-btn" data-tab="tab-fonts" role="tab" aria-selected="false" aria-controls="tab-fonts">
 								<span aria-hidden="true">🔤</span> <?php esc_html_e( 'Polices', 'mr-tee-editor' ); ?>
@@ -190,6 +197,260 @@ class EngineSelectorMetabox {
 					<!-- TAB 1: Visual Studio (Canvas Immediately Above the Fold) -->
 					<div id="tab-stage" class="mr-tee-tab-pane is-active" role="tabpanel" aria-labelledby="mr-tee-tab-btn-stage">
 						<?php VisualPlacementStage::render_stage( $config, $thumb_url ); ?>
+					</div>
+
+					<!-- TAB 2: 3D Preview & UV Map Studio (oframe/ogl) -->
+					<div id="tab-3d" class="mr-tee-tab-pane" role="tabpanel" aria-labelledby="mr-tee-tab-btn-3d">
+						<?php
+						$p3d_shape      = $preview_3d['shape_preset'];
+						$p3d_model_url  = $preview_3d['model_url'];
+						$p3d_model_fn   = $preview_3d['model_filename'];
+						$p3d_target     = $preview_3d['target_mesh'];
+						$p3d_finish     = $preview_3d['material_finish'];
+						$p3d_base_col   = $preview_3d['base_color'];
+						$p3d_accent_col = $preview_3d['accent_color'];
+						$p3d_uv_view_id = $preview_3d['uv_view_id'];
+						$p3d_uv_tpl_url = $preview_3d['uv_template_url'];
+						$p3d_side_map   = ! empty( $preview_3d['side_mesh_map'] ) && is_array( $preview_3d['side_mesh_map'] ) ? $preview_3d['side_mesh_map'] : array();
+						$p3d_btn_label  = $preview_3d['button_label'];
+						?>
+						<div class="mr-tee-3d-admin-shell" id="mr-tee-3d-admin-shell">
+							<!-- Top Enable Bar -->
+							<div class="mr-tee-3d-admin-header-card">
+								<div class="mr-tee-3d-admin-header-main">
+									<label class="mr-tee-3d-enable-toggle" for="mr_tee_3d_enabled">
+										<input type="hidden" name="mr_tee_config[preview_3d][enabled]" value="0" />
+										<input type="checkbox" id="mr_tee_3d_enabled" name="mr_tee_config[preview_3d][enabled]" value="1" <?php checked( $p3d_enabled ); ?> />
+										<span class="mr-tee-3d-switch" aria-hidden="true"></span>
+										<span>
+											<strong><?php esc_html_e( 'Activer l\'aperçu 3D interactif sur la fiche produit', 'mr-tee-editor' ); ?></strong>
+											<span class="mr-tee-3d-sub"><?php esc_html_e( 'Ajoute un bouton « Aperçu 3D » en bas de l\'image produit. Chargé uniquement au clic (0 Ko au chargement initial).', 'mr-tee-editor' ); ?></span>
+										</span>
+									</label>
+								</div>
+								<div class="mr-tee-3d-header-quick">
+									<label for="mr_tee_3d_button_label" class="mr-tee-3d-inline-label">
+										<span><?php esc_html_e( 'Libellé du bouton :', 'mr-tee-editor' ); ?></span>
+										<input type="text" id="mr_tee_3d_button_label" name="mr_tee_config[preview_3d][button_label]" value="<?php echo esc_attr( $p3d_btn_label ); ?>" class="regular-text" placeholder="<?php esc_attr_e( 'Aperçu 3D', 'mr-tee-editor' ); ?>" />
+									</label>
+								</div>
+							</div>
+
+							<div class="mr-tee-3d-admin-grid">
+								<!-- Left Column: Live 3D Inspector + UV Map Background Generator -->
+								<div class="mr-tee-3d-admin-col-stage">
+									<div class="mr-tee-3d-card">
+										<div class="mr-tee-3d-card-head">
+											<h4><span aria-hidden="true">🧊</span> <?php esc_html_e( 'Inspecteur 3D en Direct', 'mr-tee-editor' ); ?></h4>
+											<div class="mr-tee-3d-stage-actions">
+												<button type="button" class="button button-small" id="mr_tee_3d_admin_refresh" title="<?php esc_attr_e( 'Rafraîchir le design 2D sur l\'objet 3D', 'mr-tee-editor' ); ?>">↻ <?php esc_html_e( 'Actualiser', 'mr-tee-editor' ); ?></button>
+												<button type="button" class="button button-small" id="mr_tee_3d_admin_reset"><?php esc_html_e( '↺ Recentrer', 'mr-tee-editor' ); ?></button>
+												<button type="button" class="button button-small" id="mr_tee_3d_admin_spin" aria-pressed="<?php echo ! empty( $preview_3d['auto_rotate'] ) ? 'true' : 'false'; ?>"><?php esc_html_e( '⟳ Rotation', 'mr-tee-editor' ); ?></button>
+											</div>
+										</div>
+										<div class="mr-tee-3d-viewport-box" id="mr-tee-3d-admin-viewport">
+											<div class="mr-tee-3d-admin-host" id="mr-tee-3d-admin-host"></div>
+											<div class="mr-tee-3d-admin-loader" id="mr-tee-3d-admin-loader" hidden>
+												<span class="spinner is-active"></span>
+												<span><?php esc_html_e( 'Chargement du modèle 3D...', 'mr-tee-editor' ); ?></span>
+											</div>
+											<div class="mr-tee-3d-admin-hint"><?php esc_html_e( 'Glissez pour pivoter à 360° · Molette pour zoomer', 'mr-tee-editor' ); ?></div>
+										</div>
+									</div>
+
+									<!-- UV Map -> 2D Studio Background Bridge -->
+									<div class="mr-tee-3d-card mr-tee-3d-uv-card">
+										<div class="mr-tee-3d-card-head">
+											<h4><span aria-hidden="true">🗺️</span> <?php esc_html_e( 'Carte UV comme Fond du Studio 2D', 'mr-tee-editor' ); ?></h4>
+											<span class="mr-tee-3d-uv-dims" id="mr-tee-3d-uv-dims">—</span>
+										</div>
+										<p class="description">
+											<?php esc_html_e( 'La carte UV de la surface imprimable sert directement d\'image de fond dans le Studio Visuel : placez-y vos champs Texte (TTF ou OpenType-SVG 3D), Image ou Image IA comme sur un produit classique.', 'mr-tee-editor' ); ?>
+										</p>
+										<div class="mr-tee-3d-uv-preview-row">
+											<div class="mr-tee-3d-uv-thumb-wrap" id="mr-tee-3d-uv-thumb-wrap">
+												<img id="mr-tee-3d-uv-thumb" src="<?php echo esc_url( $p3d_uv_tpl_url ); ?>" alt="" <?php echo '' === $p3d_uv_tpl_url ? 'style="display:none;"' : ''; ?> />
+												<span class="mr-tee-3d-uv-placeholder" id="mr-tee-3d-uv-placeholder" <?php echo '' !== $p3d_uv_tpl_url ? 'style="display:none;"' : ''; ?>><?php esc_html_e( 'Aperçu UV généré automatiquement', 'mr-tee-editor' ); ?></span>
+											</div>
+											<div class="mr-tee-3d-uv-actions">
+												<label class="mr-tee-3d-uv-opt">
+													<input type="checkbox" id="mr_tee_3d_uv_sync_dims" checked />
+													<span><?php esc_html_e( 'Verrouiller automatiquement le ratio et les dimensions physiques (Objet Plat)', 'mr-tee-editor' ); ?></span>
+												</label>
+												<button type="button" class="button button-primary" id="mr_tee_3d_apply_uv_btn">
+													<span aria-hidden="true">🗺️</span> <?php esc_html_e( 'Appliquer la carte UV comme fond du Studio 2D', 'mr-tee-editor' ); ?>
+												</button>
+												<button type="button" class="button button-secondary" id="mr_tee_3d_go_studio_btn">
+													<?php esc_html_e( 'Ouvrir le Studio Visuel 2D →', 'mr-tee-editor' ); ?>
+												</button>
+												<span class="mr-tee-3d-status" id="mr-tee-3d-uv-status" aria-live="polite"></span>
+											</div>
+										</div>
+										<input type="hidden" id="mr_tee_3d_uv_template_url" name="mr_tee_config[preview_3d][uv_template_url]" value="<?php echo esc_url( $p3d_uv_tpl_url ); ?>" />
+									</div>
+								</div>
+
+								<!-- Right Column: Model Picker, Custom GLB Upload, Mesh Mapping & Material Controls -->
+								<div class="mr-tee-3d-admin-col-controls">
+									<!-- 1. 3D Object Source -->
+									<div class="mr-tee-3d-card">
+										<h4><?php esc_html_e( '1. Modèle 3D de l\'objet', 'mr-tee-editor' ); ?></h4>
+										<div class="mr-tee-3d-shape-grid" role="radiogroup" aria-label="<?php esc_attr_e( 'Forme 3D du produit', 'mr-tee-editor' ); ?>">
+											<label class="mr-tee-3d-shape-card <?php echo 'mug_11oz' === $p3d_shape ? 'is-selected' : ''; ?>">
+												<input type="radio" name="mr_tee_config[preview_3d][shape_preset]" value="mug_11oz" <?php checked( $p3d_shape, 'mug_11oz' ); ?> />
+												<span class="mr-tee-3d-shape-icon" aria-hidden="true">☕</span>
+												<strong><?php esc_html_e( 'Mug 330ml', 'mr-tee-editor' ); ?></strong>
+												<small><?php esc_html_e( 'Wrap 20×9.5 cm', 'mr-tee-editor' ); ?></small>
+											</label>
+											<label class="mr-tee-3d-shape-card <?php echo 'tumbler' === $p3d_shape ? 'is-selected' : ''; ?>">
+												<input type="radio" name="mr_tee_config[preview_3d][shape_preset]" value="tumbler" <?php checked( $p3d_shape, 'tumbler' ); ?> />
+												<span class="mr-tee-3d-shape-icon" aria-hidden="true">🧴</span>
+												<strong><?php esc_html_e( 'Gourde / Tumbler', 'mr-tee-editor' ); ?></strong>
+												<small><?php esc_html_e( 'Wrap 360° 22×13 cm', 'mr-tee-editor' ); ?></small>
+											</label>
+											<label class="mr-tee-3d-shape-card <?php echo 'flat_3d' === $p3d_shape ? 'is-selected' : ''; ?>">
+												<input type="radio" name="mr_tee_config[preview_3d][shape_preset]" value="flat_3d" <?php checked( $p3d_shape, 'flat_3d' ); ?> />
+												<span class="mr-tee-3d-shape-icon" aria-hidden="true">📇</span>
+												<strong><?php esc_html_e( 'Objet Plat / Cadre', 'mr-tee-editor' ); ?></strong>
+												<small><?php esc_html_e( 'Recto / Verso 3D', 'mr-tee-editor' ); ?></small>
+											</label>
+											<label class="mr-tee-3d-shape-card <?php echo 'custom_glb' === $p3d_shape ? 'is-selected' : ''; ?>">
+												<input type="radio" name="mr_tee_config[preview_3d][shape_preset]" value="custom_glb" <?php checked( $p3d_shape, 'custom_glb' ); ?> />
+												<span class="mr-tee-3d-shape-icon" aria-hidden="true">📦</span>
+												<strong><?php esc_html_e( 'Fichier .glb Perso', 'mr-tee-editor' ); ?></strong>
+												<small><?php esc_html_e( 'Export Blender glTF', 'mr-tee-editor' ); ?></small>
+											</label>
+										</div>
+
+										<!-- Custom GLB Upload Panel -->
+										<div class="mr-tee-3d-glb-panel" id="mr-tee-3d-glb-panel" <?php echo 'custom_glb' === $p3d_shape ? '' : 'style="display:none;"'; ?>>
+											<div class="mr-tee-3d-glb-upload-row">
+												<input type="file" id="mr_tee_3d_glb_file" accept=".glb,.gltf" class="screen-reader-text" />
+												<button type="button" class="button button-primary" id="mr_tee_3d_glb_upload_btn">
+													<span aria-hidden="true">📤</span> <?php esc_html_e( 'Importer un modèle 3D (.glb / .gltf)', 'mr-tee-editor' ); ?>
+												</button>
+												<span class="mr-tee-3d-glb-filename" id="mr-tee-3d-glb-filename">
+													<?php echo '' !== $p3d_model_fn ? esc_html( $p3d_model_fn ) : ( '' !== $p3d_model_url ? esc_html( basename( wp_parse_url( $p3d_model_url, PHP_URL_PATH ) ) ) : esc_html__( 'Aucun fichier importé', 'mr-tee-editor' ) ); ?>
+												</span>
+											</div>
+											<div class="mr-tee-3d-glb-url-row">
+												<label for="mr_tee_3d_model_url"><?php esc_html_e( 'Ou URL directe du fichier .glb :', 'mr-tee-editor' ); ?></label>
+												<div class="mr-tee-3d-url-input-group">
+													<input type="url" id="mr_tee_3d_model_url" name="mr_tee_config[preview_3d][model_url]" value="<?php echo esc_url( $p3d_model_url ); ?>" placeholder="https://.../mon-objet.glb" class="regular-text" />
+													<button type="button" class="button button-small" id="mr_tee_3d_load_url_btn"><?php esc_html_e( 'Charger', 'mr-tee-editor' ); ?></button>
+												</div>
+												<input type="hidden" id="mr_tee_3d_model_filename" name="mr_tee_config[preview_3d][model_filename]" value="<?php echo esc_attr( $p3d_model_fn ); ?>" />
+											</div>
+											<p class="description">
+												<?php esc_html_e( 'Astuce Blender : séparez la surface imprimable en un mesh distinct avec UV déplié (0..1), puis exportez en glTF Binary (.glb).', 'mr-tee-editor' ); ?>
+											</p>
+											<span class="mr-tee-3d-status" id="mr-tee-3d-glb-status" aria-live="polite"></span>
+										</div>
+									</div>
+
+									<!-- 2. Printable Mesh & UV Source Mapping -->
+									<div class="mr-tee-3d-card">
+										<h4><?php esc_html_e( '2. Zone Imprimable (Mesh UV)', 'mr-tee-editor' ); ?></h4>
+										<div class="mr-tee-3d-field-row">
+											<label for="mr_tee_3d_target_mesh_select"><?php esc_html_e( 'Mesh imprimable détecté :', 'mr-tee-editor' ); ?></label>
+											<div class="mr-tee-3d-mesh-picker-row">
+												<select id="mr_tee_3d_target_mesh_select" class="mr-tee-3d-select">
+													<option value="<?php echo esc_attr( $p3d_target ); ?>"><?php echo esc_html( $p3d_target ); ?></option>
+												</select>
+												<button type="button" class="button button-small" id="mr_tee_3d_highlight_mesh_btn" aria-pressed="false" title="<?php esc_attr_e( 'Surligner la surface imprimable en bleu sur l\'objet 3D', 'mr-tee-editor' ); ?>">
+													<span aria-hidden="true">🔦</span> <?php esc_html_e( 'Surligner', 'mr-tee-editor' ); ?>
+												</button>
+											</div>
+											<input type="hidden" id="mr_tee_3d_target_mesh" name="mr_tee_config[preview_3d][target_mesh]" value="<?php echo esc_attr( $p3d_target ); ?>" />
+										</div>
+
+										<div class="mr-tee-3d-field-row">
+											<label for="mr_tee_3d_uv_view_id"><?php esc_html_e( 'Vue 2D source pour la texture UV :', 'mr-tee-editor' ); ?></label>
+											<select id="mr_tee_3d_uv_view_id" name="mr_tee_config[preview_3d][uv_view_id]" class="mr-tee-3d-select">
+												<option value="" <?php selected( $p3d_uv_view_id, '' ); ?>><?php esc_html_e( 'Automatique (Vue principale de la face)', 'mr-tee-editor' ); ?></option>
+												<?php foreach ( $preview_views as $pv ) : ?>
+													<?php $pvid = ! empty( $pv['id'] ) ? $pv['id'] : ''; ?>
+													<?php if ( '' !== $pvid ) : ?>
+														<option value="<?php echo esc_attr( $pvid ); ?>" <?php selected( $p3d_uv_view_id, $pvid ); ?>><?php echo esc_html( ! empty( $pv['label'] ) ? $pv['label'] : $pvid ); ?></option>
+													<?php endif; ?>
+												<?php endforeach; ?>
+											</select>
+											<p class="description"><?php esc_html_e( 'Laissez sur Automatique si la vue principale utilise la carte UV, ou choisissez une vue UV dédiée si votre 1ère slide est une photo studio.', 'mr-tee-editor' ); ?></p>
+										</div>
+
+										<!-- Optional Multi-Side Mesh Mapping (auto-populated by JS when >1 print side) -->
+										<div class="mr-tee-3d-sidemap-wrap" id="mr-tee-3d-sidemap-wrap" <?php echo count( $print_sides ) > 1 ? '' : 'style="display:none;"'; ?>>
+											<label class="mr-tee-3d-sublabel"><?php esc_html_e( 'Correspondance Faces → Meshes (Multi-faces) :', 'mr-tee-editor' ); ?></label>
+											<div id="mr-tee-3d-sidemap-list" class="mr-tee-3d-sidemap-list"></div>
+											<input type="hidden" id="mr_tee_3d_side_mesh_map" name="mr_tee_config[preview_3d][side_mesh_map]" value="<?php echo esc_attr( wp_json_encode( $p3d_side_map ) ); ?>" />
+										</div>
+									</div>
+
+									<!-- 3. Material Finish & Colors -->
+									<div class="mr-tee-3d-card">
+										<h4><?php esc_html_e( '3. Matériau & Couleurs de l\'Objet', 'mr-tee-editor' ); ?></h4>
+										<div class="mr-tee-3d-controls-grid">
+											<div class="mr-tee-3d-field-row">
+												<label for="mr_tee_3d_material_finish"><?php esc_html_e( 'Finition de surface', 'mr-tee-editor' ); ?></label>
+												<select id="mr_tee_3d_material_finish" name="mr_tee_config[preview_3d][material_finish]" class="mr-tee-3d-select">
+													<option value="ceramic_gloss" <?php selected( $p3d_finish, 'ceramic_gloss' ); ?>><?php esc_html_e( '✨ Céramique brillante (Mug / Émail)', 'mr-tee-editor' ); ?></option>
+													<option value="matte_cotton" <?php selected( $p3d_finish, 'matte_cotton' ); ?>><?php esc_html_e( '🧵 Mat / Coton / Papier', 'mr-tee-editor' ); ?></option>
+													<option value="brushed_metal" <?php selected( $p3d_finish, 'brushed_metal' ); ?>><?php esc_html_e( '🪙 Métal brossé (Gourde / Plaque Alu)', 'mr-tee-editor' ); ?></option>
+												</select>
+											</div>
+
+											<div class="mr-tee-3d-color-pair">
+												<div class="mr-tee-3d-field-row">
+													<label for="mr_tee_3d_base_color"><?php esc_html_e( 'Couleur du corps', 'mr-tee-editor' ); ?></label>
+													<input type="color" id="mr_tee_3d_base_color" name="mr_tee_config[preview_3d][base_color]" value="<?php echo esc_attr( $p3d_base_col ); ?>" class="mr-tee-3d-color-input" />
+												</div>
+												<div class="mr-tee-3d-field-row">
+													<label for="mr_tee_3d_accent_color"><?php esc_html_e( 'Anse / Intérieur / Bord', 'mr-tee-editor' ); ?></label>
+													<input type="color" id="mr_tee_3d_accent_color" name="mr_tee_config[preview_3d][accent_color]" value="<?php echo esc_attr( $p3d_accent_col ); ?>" class="mr-tee-3d-color-input" />
+												</div>
+											</div>
+										</div>
+
+										<label class="mr-tee-3d-checkbox-row" for="mr_tee_3d_auto_rotate">
+											<input type="hidden" name="mr_tee_config[preview_3d][auto_rotate]" value="0" />
+											<input type="checkbox" id="mr_tee_3d_auto_rotate" name="mr_tee_config[preview_3d][auto_rotate]" value="1" <?php checked( ! empty( $preview_3d['auto_rotate'] ) ); ?> />
+											<span><?php esc_html_e( 'Rotation automatique lente à l\'ouverture (s\'arrête au toucher)', 'mr-tee-editor' ); ?></span>
+										</label>
+
+										<!-- Fine UV Calibration Drawer -->
+										<details class="mr-tee-3d-uv-advanced">
+											<summary><?php esc_html_e( 'Réglages UV avancés (modèles .glb personnalisés)', 'mr-tee-editor' ); ?></summary>
+											<div class="mr-tee-3d-uv-advanced-body">
+												<label class="mr-tee-3d-checkbox-row" for="mr_tee_3d_uv_flip_y">
+													<input type="hidden" name="mr_tee_config[preview_3d][uv_flip_y]" value="0" />
+													<input type="checkbox" id="mr_tee_3d_uv_flip_y" name="mr_tee_config[preview_3d][uv_flip_y]" value="1" <?php checked( ! empty( $preview_3d['uv_flip_y'] ) ); ?> />
+													<span><?php esc_html_e( 'Inverser l\'axe vertical UV (Flip Y)', 'mr-tee-editor' ); ?></span>
+												</label>
+												<div class="mr-tee-3d-uv-nums">
+													<label>
+														<span><?php esc_html_e( 'Décalage X', 'mr-tee-editor' ); ?></span>
+														<input type="number" step="0.01" min="-1" max="1" id="mr_tee_3d_uv_offset_x" name="mr_tee_config[preview_3d][uv_offset_x]" value="<?php echo esc_attr( $preview_3d['uv_offset_x'] ); ?>" />
+													</label>
+													<label>
+														<span><?php esc_html_e( 'Décalage Y', 'mr-tee-editor' ); ?></span>
+														<input type="number" step="0.01" min="-1" max="1" id="mr_tee_3d_uv_offset_y" name="mr_tee_config[preview_3d][uv_offset_y]" value="<?php echo esc_attr( $preview_3d['uv_offset_y'] ); ?>" />
+													</label>
+													<label>
+														<span><?php esc_html_e( 'Échelle X', 'mr-tee-editor' ); ?></span>
+														<input type="number" step="0.05" min="0.1" max="4" id="mr_tee_3d_uv_scale_x" name="mr_tee_config[preview_3d][uv_scale_x]" value="<?php echo esc_attr( $preview_3d['uv_scale_x'] ); ?>" />
+													</label>
+													<label>
+														<span><?php esc_html_e( 'Échelle Y', 'mr-tee-editor' ); ?></span>
+														<input type="number" step="0.05" min="0.1" max="4" id="mr_tee_3d_uv_scale_y" name="mr_tee_config[preview_3d][uv_scale_y]" value="<?php echo esc_attr( $preview_3d['uv_scale_y'] ); ?>" />
+													</label>
+												</div>
+												<button type="button" class="button button-small" id="mr_tee_3d_uv_reset_btn"><?php esc_html_e( 'Réinitialiser le calibrage UV', 'mr-tee-editor' ); ?></button>
+											</div>
+										</details>
+									</div>
+								</div>
+							</div>
+						</div>
 					</div>
 
 					<!-- TAB 2: All Font Management (Allowed Fonts + Uploader + Interactive Searchable Library) -->
@@ -1129,6 +1390,13 @@ class EngineSelectorMetabox {
 			if ( abs( $config['repeater']['row2_y_pct'] - $prev_r2 ) > 0.01 || abs( $config['repeater']['icon_height'] - $prev_ih ) > 0.01 ) {
 				$config['repeater']['row2_text_y'] = round( min( 98.0, $config['repeater']['row2_y_pct'] + ( $config['repeater']['icon_height'] / 2.0 ) + 2.5 ), 3 );
 			}
+		}
+
+		// Sanitize 3D Preview settings (oframe/ogl)
+		if ( isset( $raw_config['preview_3d'] ) && is_array( $raw_config['preview_3d'] ) ) {
+			$config['preview_3d'] = SceneGraphSchema::normalize_preview_3d_config( $raw_config['preview_3d'] );
+		} elseif ( ! isset( $config['preview_3d'] ) ) {
+			$config['preview_3d'] = SceneGraphSchema::get_default_preview_3d_config();
 		}
 
 		// NBDesigner handshake & derived print dimensions (top-level physical dims synced from side 0)

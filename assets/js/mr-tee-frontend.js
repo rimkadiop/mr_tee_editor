@@ -11,8 +11,8 @@
 import { StateStore } from './modules/state-store.js?v=2.7.4';
 import { SceneGraphEngine } from './modules/scene-graph-engine.js?v=2.7.4';
 import { SvgRenderer } from './modules/svg-renderer.js?v=2.7.4';
-import { GalleryStage } from './modules/gallery-stage.js?v=2.7.4';
-import { FormController } from './modules/form-controller.js?v=2.8.1';
+import { GalleryStage } from './modules/gallery-stage.js?v=2.9.0';
+import { FormController } from './modules/form-controller.js?v=2.9.4';
 
 window.mrTeeSvgRenderer = SvgRenderer;
 window.mrTeeSceneGraphEngine = SceneGraphEngine;
@@ -37,8 +37,61 @@ class MrTeeFrontendApp {
 		this._siblingSyncTimer = null;
 		this._printExporterClass = null;
 		this._printExporterPromise = null;
+		this.preview3d = null;
+		this._preview3dPromise = null;
 
 		this.init();
+	}
+
+	/**
+	 * Dynamically import StorefrontPreview3D + oframe/ogl strictly when the shopper clicks
+	 * the 3D Preview button (0 KB downloaded on initial page load or non-3D products).
+	 *
+	 * @return {Promise<Object|null>}
+	 */
+	async loadPreview3D() {
+		if (this.preview3d) return this.preview3d;
+		if (!this._preview3dPromise) {
+			this._preview3dPromise = import('./modules/preview-3d-storefront.min.js?v=2.9.6')
+				.then((mod) => {
+					this.preview3d = new mod.StorefrontPreview3D(this);
+					return this.preview3d;
+				})
+				.catch((err) => {
+					this._preview3dPromise = null;
+					throw err;
+				});
+		}
+		return this._preview3dPromise;
+	}
+
+	bindPreview3DTrigger() {
+		if (!this.config || !this.config.preview_3d || !this.config.preview_3d.enabled) {
+			return;
+		}
+		const galleryRoot = document.getElementById('mr-tee-gallery-root');
+		if (!galleryRoot) return;
+		const btn = galleryRoot.querySelector('.mr-tee-3d-toggle-btn');
+		if (!btn) return;
+		btn.addEventListener('click', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			this._hasUserInteracted = true;
+			if (this.preview3d) {
+				this.preview3d.toggle();
+				return;
+			}
+			btn.classList.add('is-loading');
+			this.loadPreview3D()
+				.then((ctrl) => {
+					btn.classList.remove('is-loading');
+					if (ctrl) ctrl.open();
+				})
+				.catch((err) => {
+					btn.classList.remove('is-loading');
+					console.error('[MrTee 3D] Failed to load 3D module:', err);
+				});
+		});
 	}
 
 	/**
@@ -95,8 +148,15 @@ class MrTeeFrontendApp {
 			onViewChange: (viewId, slideIdx, slideMeta) => {
 				this._hasUserInteracted = true;
 				this.renderActiveViewIfNeeded(viewId, false);
+				const meta = slideMeta || this.getViewMeta(viewId);
+				if (this.preview3d && this.preview3d.isOpen) {
+					if (!meta || meta.customizable === false) {
+						this.preview3d.close();
+					} else if (meta.sideId) {
+						this.preview3d.focusSide(meta.sideId);
+					}
+				}
 				if (this.formController && typeof this.formController.setActiveSide === 'function') {
-					const meta = slideMeta || this.getViewMeta(viewId);
 					this.formController.setActiveSide(meta && meta.sideId ? meta.sideId : '');
 				}
 			},
@@ -120,6 +180,8 @@ class MrTeeFrontendApp {
 			},
 		});
 
+		this.bindPreview3DTrigger();
+
 		// 3. Initialize Form Controller with side-aware auto-swipe callback
 		this.formController = new FormController(
 			this.store,
@@ -128,6 +190,10 @@ class MrTeeFrontendApp {
 			{
 				onFieldSideFocus: (sideId) => {
 					this._hasUserInteracted = true;
+					if (this.preview3d && this.preview3d.isOpen) {
+						this.preview3d.focusSide(sideId);
+						return;
+					}
 					if (this.stage) {
 						this.stage.focusSide(sideId);
 					}
@@ -207,6 +273,9 @@ class MrTeeFrontendApp {
 					this.renderActiveViewIfNeeded(this.stage.getActiveViewId(), true);
 				} else {
 					this.renderSceneGraph(null);
+				}
+				if (this.preview3d && this.preview3d.isOpen) {
+					this.preview3d.scheduleTextureUpdate();
 				}
 			};
 			if (document.fonts.ready && typeof document.fonts.ready.then === 'function') {
@@ -521,6 +590,9 @@ class MrTeeFrontendApp {
 										} else {
 											this.renderSceneGraph(sideId || null);
 										}
+										if (this.preview3d && this.preview3d.isOpen) {
+											this.preview3d.scheduleTextureUpdate();
+										}
 									})
 									.catch(() => {
 										this._pendingFontUpgrades.delete(upgradeKey);
@@ -775,6 +847,9 @@ class MrTeeFrontendApp {
 								this.renderActiveViewIfNeeded(this.stage.getActiveViewId(), false);
 								this.scheduleSiblingViewsSync();
 							}
+							if (this.preview3d && this.preview3d.isOpen) {
+								this.preview3d.scheduleTextureUpdate(40);
+							}
 						}
 					})
 					.catch(() => {});
@@ -838,12 +913,18 @@ class MrTeeFrontendApp {
 			}
 			this.renderActiveViewIfNeeded(this.stage.getActiveViewId(), false);
 			this.scheduleSiblingViewsSync();
+			if (this.preview3d && this.preview3d.isOpen) {
+				this.preview3d.scheduleTextureUpdate();
+			}
 			return;
 		}
 
 		const svgMarkup = this.renderViewSvg('');
 		if (this.stage) {
 			this.stage.updateSvg(svgMarkup);
+		}
+		if (this.preview3d && this.preview3d.isOpen) {
+			this.preview3d.scheduleTextureUpdate();
 		}
 	}
 

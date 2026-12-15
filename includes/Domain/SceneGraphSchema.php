@@ -332,6 +332,118 @@ class SceneGraphSchema {
 	}
 
 	/**
+	 * Return canonical default 3D Preview configuration (powered by oframe/ogl).
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function get_default_preview_3d_config() {
+		return array(
+			'enabled'         => false,
+			'shape_preset'    => 'mug_11oz',
+			'model_url'       => '',
+			'model_filename'  => '',
+			'target_mesh'     => 'print_area',
+			'side_mesh_map'   => array(),
+			'uv_view_id'      => '',
+			'uv_template_url' => '',
+			'base_color'      => '#ffffff',
+			'accent_color'    => '#ffffff',
+			'material_finish' => 'ceramic_gloss',
+			'uv_flip_y'       => false,
+			'uv_offset_x'     => 0.0,
+			'uv_offset_y'     => 0.0,
+			'uv_scale_x'      => 1.0,
+			'uv_scale_y'      => 1.0,
+			'auto_rotate'     => true,
+			'button_label'    => __( 'Aperçu 3D', 'mr-tee-editor' ),
+		);
+	}
+
+	/**
+	 * Sanitize and normalize a product's `preview_3d` configuration array.
+	 *
+	 * @param mixed $raw_3d Raw preview_3d config array or empty value.
+	 * @return array<string, mixed>
+	 */
+	public static function normalize_preview_3d_config( $raw_3d ) {
+		$defaults = self::get_default_preview_3d_config();
+		$in       = is_array( $raw_3d ) ? $raw_3d : array();
+
+		$allowed_shapes = array( 'mug_11oz', 'tumbler', 'flat_3d', 'custom_glb' );
+		$shape          = isset( $in['shape_preset'] ) ? sanitize_key( (string) $in['shape_preset'] ) : $defaults['shape_preset'];
+		if ( ! in_array( $shape, $allowed_shapes, true ) ) {
+			$shape = $defaults['shape_preset'];
+		}
+
+		$allowed_finishes = array( 'ceramic_gloss', 'matte_cotton', 'brushed_metal' );
+		$finish           = isset( $in['material_finish'] ) ? sanitize_key( (string) $in['material_finish'] ) : $defaults['material_finish'];
+		if ( ! in_array( $finish, $allowed_finishes, true ) ) {
+			$finish = $defaults['material_finish'];
+		}
+
+		$sanitize_hex = static function ( $raw, $fallback ) {
+			$val = is_string( $raw ) ? trim( $raw ) : '';
+			if ( function_exists( 'sanitize_hex_color' ) ) {
+				$clean = sanitize_hex_color( $val );
+				return $clean ? $clean : $fallback;
+			}
+			return preg_match( '/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/', $val ) ? $val : $fallback;
+		};
+
+		$model_url = isset( $in['model_url'] ) ? self::normalize_url_scheme( esc_url_raw( trim( (string) $in['model_url'] ) ) ) : '';
+		$uv_url    = isset( $in['uv_template_url'] ) ? self::normalize_url_scheme( esc_url_raw( trim( (string) $in['uv_template_url'] ) ) ) : '';
+
+		$target_mesh = isset( $in['target_mesh'] ) ? trim( sanitize_text_field( (string) $in['target_mesh'] ) ) : $defaults['target_mesh'];
+		if ( '' === $target_mesh ) {
+			$target_mesh = 'print_area';
+		}
+
+		$side_mesh_map = array();
+		$raw_side_map  = isset( $in['side_mesh_map'] ) ? $in['side_mesh_map'] : array();
+		if ( is_string( $raw_side_map ) && '' !== trim( $raw_side_map ) ) {
+			$decoded = json_decode( $raw_side_map, true );
+			if ( JSON_ERROR_NONE === json_last_error() && is_array( $decoded ) ) {
+				$raw_side_map = $decoded;
+			}
+		}
+		if ( is_array( $raw_side_map ) ) {
+			foreach ( $raw_side_map as $sid => $mname ) {
+				$clean_sid   = sanitize_key( (string) $sid );
+				$clean_mname = trim( sanitize_text_field( (string) $mname ) );
+				if ( '' !== $clean_sid && '' !== $clean_mname ) {
+					$side_mesh_map[ $clean_sid ] = $clean_mname;
+				}
+			}
+		}
+
+		$btn_label = isset( $in['button_label'] ) ? trim( sanitize_text_field( (string) $in['button_label'] ) ) : '';
+		if ( '' === $btn_label ) {
+			$btn_label = $defaults['button_label'];
+		}
+
+		return array(
+			'enabled'         => ! empty( $in['enabled'] ),
+			'shape_preset'    => $shape,
+			'model_url'       => $model_url,
+			'model_filename'  => isset( $in['model_filename'] ) ? sanitize_file_name( (string) $in['model_filename'] ) : '',
+			'target_mesh'     => $target_mesh,
+			'side_mesh_map'   => $side_mesh_map,
+			'uv_view_id'      => isset( $in['uv_view_id'] ) ? preg_replace( '/[^a-zA-Z0-9_-]/', '', (string) $in['uv_view_id'] ) : '',
+			'uv_template_url' => $uv_url,
+			'base_color'      => $sanitize_hex( isset( $in['base_color'] ) ? $in['base_color'] : '', $defaults['base_color'] ),
+			'accent_color'    => $sanitize_hex( isset( $in['accent_color'] ) ? $in['accent_color'] : '', $defaults['accent_color'] ),
+			'material_finish' => $finish,
+			'uv_flip_y'       => ! empty( $in['uv_flip_y'] ),
+			'uv_offset_x'     => isset( $in['uv_offset_x'] ) ? round( max( -1.0, min( 1.0, floatval( $in['uv_offset_x'] ) ) ), 4 ) : 0.0,
+			'uv_offset_y'     => isset( $in['uv_offset_y'] ) ? round( max( -1.0, min( 1.0, floatval( $in['uv_offset_y'] ) ) ), 4 ) : 0.0,
+			'uv_scale_x'      => isset( $in['uv_scale_x'] ) ? round( max( 0.1, min( 4.0, floatval( $in['uv_scale_x'] ) ) ), 4 ) : 1.0,
+			'uv_scale_y'      => isset( $in['uv_scale_y'] ) ? round( max( 0.1, min( 4.0, floatval( $in['uv_scale_y'] ) ) ), 4 ) : 1.0,
+			'auto_rotate'     => array_key_exists( 'auto_rotate', $in ) ? ! empty( $in['auto_rotate'] ) : true,
+			'button_label'    => $btn_label,
+		);
+	}
+
+	/**
 	 * Return the default product configuration structure for a given preset.
 	 *
 	 * @param string $preset_id One of 'classic_custom_text', 'super_mushroom_24987', 'multicolor_embroidered_34225', 'leopard_pattern_mask_24000', 'vintage_date_names_34359'.
@@ -388,6 +500,78 @@ class SceneGraphSchema {
 							'y_pct'            => 36.0,
 							'font_size'        => 16.0,
 							'max_width'        => 84.0,
+							'casing'           => 'ORIGINAL',
+							'allow_font_pick'  => true,
+							'allow_color_pick' => true,
+							'warning_unedited' => false,
+						),
+					),
+					'repeater'            => array(
+						'enabled'       => false,
+						'label'         => __( 'Nombre d\'éléments', 'mr-tee-editor' ),
+						'default_count' => 0,
+						'max_items'     => 0,
+					),
+					'icons'               => $icons,
+				);
+
+			case 'mug_3d_wrap':
+				return array(
+					'engine'              => 'mr_tee_editor',
+					'template_preset'     => 'mug_3d_wrap',
+					'nbd_handshake'       => true,
+					'print_Effect3D'      => true,
+					'dpi'                 => 300,
+					'print_unit'          => 'cm',
+					'print_real_width'    => 20.0,
+					'print_real_height'   => 9.5,
+					'print_aspect_ratio'  => 2.1053,
+					'product_type'        => 'flat_object',
+					'lock_aspect_ratio'   => true,
+					'print_width_px'      => 2362,
+					'print_height_px'     => 1122,
+					'box_left'            => 10.0,
+					'box_top'             => 15.0,
+					'box_width'           => 80.0,
+					'box_height'          => 70.0,
+					'perso_scale'         => 0.40,
+					'perso_translate_x'   => 0.0,
+					'perso_translate_y'   => 0.0,
+					'perso_rotate_degree' => 0.0,
+					'allowed_fonts'       => array( 'super_mario', 'bungee', 'luckiest_guy', 'bebas', 'cocogoose', 'pacifico', 'marker' ),
+					'garment_colors'      => ColorPaletteRegistry::get_default_garment_colors(),
+					'preview_3d'          => array(
+						'enabled'         => true,
+						'shape_preset'    => 'mug_11oz',
+						'target_mesh'     => 'print_area',
+						'base_color'      => '#ffffff',
+						'accent_color'    => '#ffffff',
+						'material_finish' => 'ceramic_gloss',
+						'auto_rotate'     => true,
+						'button_label'    => __( 'Aperçu 3D', 'mr-tee-editor' ),
+					),
+					'text_lines'          => array(
+						array(
+							'id'               => 'line_1',
+							'ref_id'           => 'id-ref-text-line-1',
+							'color_ref_id'     => 'id-ref-color-line-1',
+							'field_type'       => 'text',
+							'side_id'          => 'front',
+							'label'            => __( 'Votre prénom ou texte', 'mr-tee-editor' ),
+							'default_text'     => __( 'Mon Mug', 'mr-tee-editor' ),
+							'box_left'         => 22.0,
+							'box_top'          => 32.0,
+							'box_width'        => 56.0,
+							'box_height'       => 36.0,
+							'max_chars'        => 25,
+							'font'             => 'super_mario',
+							'allowed_fonts'    => array( 'super_mario', 'bungee', 'luckiest_guy', 'bebas', 'cocogoose', 'pacifico', 'marker' ),
+							'color_mode'       => 'multi',
+							'color_hex'        => '#111827',
+							'stroke_hex'       => 'transparent',
+							'y_pct'            => 50.0,
+							'font_size'        => 24.0,
+							'max_width'        => 56.0,
 							'casing'           => 'ORIGINAL',
 							'allow_font_pick'  => true,
 							'allow_color_pick' => true,
@@ -1256,6 +1440,9 @@ class SceneGraphSchema {
 		$config['print_sides']               = $print_sides;
 		$config['preview_views']             = $preview_views;
 		$config['include_wc_gallery_slides'] = $include_wc_gallery_slides;
+		$config['preview_3d']                = self::normalize_preview_3d_config(
+			isset( $config['preview_3d'] ) ? $config['preview_3d'] : ( isset( $defaults['preview_3d'] ) ? $defaults['preview_3d'] : array() )
+		);
 
 		// Compute per-side export metrics keyed by side ID
 		$side_export_metrics = array();
@@ -2037,6 +2224,11 @@ class SceneGraphSchema {
 				'id'          => 'classic_custom_text',
 				'name'        => 'Texte Personnalisé Classique (Simple & Universel)',
 				'description' => '1 ligne de texte sur le recto avec sélection de police et de couleur (sans grille répéteur)',
+			),
+			'mug_3d_wrap' => array(
+				'id'          => 'mug_3d_wrap',
+				'name'        => '☕ Mug 330ml Personnalisé (Carte UV 20×9.5 cm + Aperçu 3D)',
+				'description' => 'Surface wrap UV 20×9.5 cm verrouillée + aperçu 3D interactif rotatif activé automatiquement',
 			),
 			'super_mushroom_24987' => array(
 				'id'          => 'super_mushroom_24987',

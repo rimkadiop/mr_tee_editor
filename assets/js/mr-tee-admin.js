@@ -635,10 +635,23 @@
 					self._cachedStageRatio = 0;
 					self.renderAllBoxesPreviews();
 					self.updateFieldToolbarState();
+					if (self._preview3dAdmin) {
+						self._preview3dAdmin.onTabDeactivated();
+					}
+				} else if (tabId === 'tab-3d') {
+					self.loadPreview3DAdmin().then((ctrl) => {
+						if (ctrl) ctrl.onTabActivated();
+					}).catch((err) => {
+						console.error('[MrTee 3D Admin] Failed to load 3D module:', err);
+					});
 				} else if (tabId === 'tab-export') {
 					self.renderExportSummary();
+					if (self._preview3dAdmin) self._preview3dAdmin.onTabDeactivated();
 				} else if (tabId === 'tab-fonts') {
 					self.ensureAllLibraryTtfFontsLoaded();
+					if (self._preview3dAdmin) self._preview3dAdmin.onTabDeactivated();
+				} else if (self._preview3dAdmin) {
+					self._preview3dAdmin.onTabDeactivated();
 				}
 			};
 			self.switchTab = switchTab;
@@ -685,6 +698,62 @@
 				$btn.toggleClass('is-open', willOpen).attr('aria-expanded', willOpen ? 'true' : 'false');
 				$drawer.slideToggle(150);
 			});
+		}
+
+		/**
+		 * Lazily import the oframe/ogl WP Admin 3D controller module on first use.
+		 *
+		 * @return {Promise<Object|null>}
+		 */
+		async loadPreview3DAdmin() {
+			if (this._preview3dAdmin) return this._preview3dAdmin;
+			if (!this._preview3dAdminPromise) {
+				const baseUrl = (window.mrTeeAdminData && window.mrTeeAdminData.pluginUrl) || '';
+				const modUrl = this.normalizeAdminAssetUrl(`${baseUrl}assets/js/modules/preview-3d-admin.js?v=2.9.2`);
+				this._preview3dAdminPromise = import(modUrl)
+					.then((mod) => {
+						this._preview3dAdmin = new mod.AdminPreview3DController(this);
+						return this._preview3dAdmin;
+					})
+					.catch((err) => {
+						this._preview3dAdminPromise = null;
+						throw err;
+					});
+			}
+			return this._preview3dAdminPromise;
+		}
+
+		/**
+		 * Assign a generated UV map PNG directly as the active view's background image in Studio Visuel,
+		 * optionally locking physical dimensions & flat_object aspect ratio to match the 3D mesh UV 1:1.
+		 *
+		 * @param {string} uvUrl Saved UV template PNG URL.
+		 * @param {Object} opts { realWidth, realHeight, unit, syncDims }
+		 */
+		applyUvTemplateToActiveView(uvUrl, opts = {}) {
+			if (!uvUrl) return;
+			const activeView = this.getActiveView();
+			if (activeView) {
+				activeView.image_url = uvUrl;
+				activeView.attachment_id = 0;
+			}
+			if (opts.syncDims) {
+				const rw = parseFloat(opts.realWidth);
+				const rh = parseFloat(opts.realHeight);
+				if (rw > 0) $('#mr_tee_real_width').val(rw);
+				if (rh > 0) $('#mr_tee_real_height').val(rh);
+				if (opts.unit) $('#mr_tee_print_unit').val(opts.unit);
+				$('#mr_tee_product_type').val('flat_object');
+				$('#mr_tee_lock_aspect_ratio').prop('checked', true);
+				this.updateActiveSideDimensionsFromToolbar();
+			}
+			this.updateStageImageDisplay(this.normalizeAdminAssetUrl(uvUrl));
+			this.renderViewsBar();
+			this.syncHiddenMultiViewJson();
+			this._cachedStageRatio = 0;
+			this.recalculateDimensions();
+			this.renderAllBoxesPreviews();
+			this.markDirty();
 		}
 
 		/**
@@ -762,7 +831,7 @@
 
 			$('#mr-tee-btn-field-move-left').prop('disabled', total <= 1 || idx <= 0);
 			$('#mr-tee-btn-field-move-right').prop('disabled', total <= 1 || idx < 0 || idx >= total - 1);
-			$('.mr-tee-canvas-tool-btn').not('[data-action="undo"], [data-action="redo"]').prop('disabled', !hasVisible);
+			$('.mr-tee-canvas-tool-btn').not('[data-action="undo"], [data-action="redo"], [data-action="toggle-3d"]').prop('disabled', !hasVisible);
 			this.updateHistoryButtons();
 		}
 
@@ -1361,6 +1430,14 @@
 				const action = $(this).data('action');
 				if (action === 'undo') { self.undo(); return; }
 				if (action === 'redo') { self.redo(); return; }
+				if (action === 'toggle-3d') {
+					self.loadPreview3DAdmin().then((ctrl) => {
+						if (ctrl) ctrl.toggleStudio3D();
+					}).catch((err) => {
+						console.error('[MrTee 3D Admin] Failed to toggle studio 3D:', err);
+					});
+					return;
+				}
 				if (!self.hasActiveVisibleField()) return;
 				self.ensureHistoryBase();
 				const idx = self.activeFieldIndex;
@@ -3784,6 +3861,9 @@
 				const $box = $(`#mr-tee-field-box-${i}`);
 				if ($box.hasClass('is-other-side')) continue;
 				this.renderBoxPreview(i);
+			}
+			if (this._preview3dAdmin && this._preview3dAdmin.studio3dOpen) {
+				this._preview3dAdmin.scheduleTextureRefresh();
 			}
 		}
 

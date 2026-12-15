@@ -12,7 +12,7 @@
  * @package MrTeeEditor\Assets\Modules
  */
 
-import { DedicatedGallery } from './dedicated-gallery.js?v=2.7.4';
+import { DedicatedGallery } from './dedicated-gallery.js?v=2.9.0';
 import { SvgRenderer } from './svg-renderer.js?v=2.7.4';
 
 export class GalleryStage {

@@ -98,6 +98,8 @@ final class Plugin {
 		add_action( 'wp_ajax_mr_tee_upload_design_artifact', array( $this, 'handle_design_artifact_upload' ) );
 		add_action( 'wp_ajax_nopriv_mr_tee_upload_design_artifact', array( $this, 'handle_design_artifact_upload' ) );
 		add_action( 'wp_ajax_mr_tee_upload_default_image', array( $this, 'handle_admin_default_image_upload' ) );
+		add_action( 'wp_ajax_mr_tee_upload_3d_model', array( $this, 'handle_admin_3d_model_upload' ) );
+		add_action( 'wp_ajax_mr_tee_save_uv_template', array( $this, 'handle_admin_save_uv_template' ) );
 		add_action( 'wp_ajax_mr_tee_admin_get_order_item_context', array( $this, 'handle_admin_get_order_item_context' ) );
 		add_action( 'wp_ajax_mr_tee_admin_save_print_artifacts', array( $this, 'handle_admin_save_print_artifacts' ) );
 		add_action( 'wp_ajax_mr_tee_delete_custom_font', array( '\MrTeeEditor\Registry\FontRegistry', 'ajax_delete_custom_font' ) );
@@ -1220,6 +1222,136 @@ final class Plugin {
 			array(
 				'id'  => $attachment_id,
 				'url' => $url,
+			)
+		);
+	}
+
+	/**
+	 * Handle admin upload of a custom 3D model (.glb / .gltf) into uploads/mr_tee_editor/models/.
+	 * Validates binary glTF magic header (`glTF` = 0x46546C67) or glTF JSON structure directly
+	 * so shared hosts with strict Media Library MIME filters never block valid 3D assets.
+	 */
+	public function handle_admin_3d_model_upload() {
+		if ( false === check_ajax_referer( 'mr_tee_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Nonce de sécurité invalide ou expiré.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		if ( ! current_user_can( 'upload_files' ) || ( ! current_user_can( 'edit_products' ) && ! current_user_can( 'manage_woocommerce' ) ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission refusée.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		$product_id = isset( $_POST['product_id'] ) ? absint( $_POST['product_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		if ( $product_id > 0 && ! current_user_can( 'edit_post', $product_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission refusée pour ce produit.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		if ( empty( $_FILES['model_file'] ) || ! empty( $_FILES['model_file']['error'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Aucun fichier 3D valide reçu.', 'mr-tee-editor' ) ), 400 );
+		}
+
+		$file      = $_FILES['model_file']; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		$max_bytes = 25 * 1024 * 1024; // 25 MB
+		if ( ! empty( $file['size'] ) && intval( $file['size'] ) > $max_bytes ) {
+			wp_send_json_error( array( 'message' => __( 'Modèle 3D trop volumineux (max 25 Mo). Exportez en .glb compressé pour un chargement rapide.', 'mr-tee-editor' ) ), 400 );
+		}
+
+		$orig_name = ! empty( $file['name'] ) ? sanitize_file_name( wp_unslash( $file['name'] ) ) : 'model.glb';
+		$ext       = strtolower( pathinfo( $orig_name, PATHINFO_EXTENSION ) );
+		if ( ! in_array( $ext, array( 'glb', 'gltf' ), true ) ) {
+			wp_send_json_error( array( 'message' => __( 'Format non supporté. Utilisez un fichier .glb (recommandé) ou .gltf.', 'mr-tee-editor' ) ), 400 );
+		}
+
+		$raw_bytes = ! empty( $file['tmp_name'] ) ? @file_get_contents( $file['tmp_name'] ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.NoSilencedErrors.Discouraged
+		if ( false === $raw_bytes || strlen( $raw_bytes ) < 20 ) {
+			wp_send_json_error( array( 'message' => __( 'Impossible de lire le fichier 3D.', 'mr-tee-editor' ) ), 400 );
+		}
+
+		if ( 'glb' === $ext ) {
+			// Verify binary glTF 2.0 header: magic === "glTF" (0x46546C67) and version === 2
+			$magic = substr( $raw_bytes, 0, 4 );
+			$hdr   = unpack( 'Vversion', substr( $raw_bytes, 4, 4 ) );
+			if ( 'glTF' !== $magic || empty( $hdr['version'] ) || 2 !== (int) $hdr['version'] ) {
+				wp_send_json_error( array( 'message' => __( 'Fichier .glb invalide (en-tête glTF 2.0 introuvable).', 'mr-tee-editor' ) ), 400 );
+			}
+		} else {
+			$decoded = json_decode( $raw_bytes, true );
+			if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) || empty( $decoded['asset'] ) ) {
+				wp_send_json_error( array( 'message' => __( 'Fichier .gltf JSON invalide.', 'mr-tee-editor' ) ), 400 );
+			}
+		}
+
+		$sub_dir   = 'models/' . gmdate( 'Y-m' );
+		$paths     = \MrTeeEditor\Export\PrintAssetGenerator::get_upload_dir( $sub_dir );
+		$unique_fn = wp_unique_filename( $paths['dir'], wp_generate_uuid4() . '-' . $orig_name );
+		$dest_file = trailingslashit( $paths['dir'] ) . $unique_fn;
+		$dest_url  = SceneGraphSchema::normalize_url_scheme( trailingslashit( $paths['url'] ) . $unique_fn );
+
+		if ( false === @file_put_contents( $dest_file, $raw_bytes ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.PHP.NoSilencedErrors.Discouraged
+			wp_send_json_error( array( 'message' => __( 'Erreur lors de l\'enregistrement du modèle 3D sur le serveur.', 'mr-tee-editor' ) ), 500 );
+		}
+
+		wp_send_json_success(
+			array(
+				'url'      => $dest_url,
+				'filename' => $orig_name,
+				'size'     => strlen( $raw_bytes ),
+			)
+		);
+	}
+
+	/**
+	 * Persist a generated UV map template PNG (from the 3D mesh's UV coordinates)
+	 * so it acts as a permanent clean background image in WP Admin's 2D Studio Visuel.
+	 */
+	public function handle_admin_save_uv_template() {
+		if ( false === check_ajax_referer( 'mr_tee_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Nonce de sécurité invalide ou expiré.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		if ( ! current_user_can( 'upload_files' ) || ( ! current_user_can( 'edit_products' ) && ! current_user_can( 'manage_woocommerce' ) ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission refusée.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		$product_id = isset( $_POST['product_id'] ) ? absint( $_POST['product_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		if ( $product_id > 0 && ! current_user_can( 'edit_post', $product_id ) ) {
+			wp_send_json_error( array( 'message' => __( 'Permission refusée pour ce produit.', 'mr-tee-editor' ) ), 403 );
+		}
+
+		$raw_data_url = isset( $_POST['image_data'] ) ? (string) wp_unslash( $_POST['image_data'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.NonceVerification.Missing
+		if ( ! preg_match( '/^data:image\/png;base64,([A-Za-z0-9+\/=\s]+)$/', $raw_data_url, $m ) ) {
+			wp_send_json_error( array( 'message' => __( 'Données PNG UV invalides.', 'mr-tee-editor' ) ), 400 );
+		}
+
+		$png_bytes = base64_decode( preg_replace( '/\s+/', '', $m[1] ), true );
+		if ( false === $png_bytes || strlen( $png_bytes ) < 32 || strlen( $png_bytes ) > 8 * 1024 * 1024 ) {
+			wp_send_json_error( array( 'message' => __( 'Image PNG UV invalide ou trop volumineuse.', 'mr-tee-editor' ) ), 400 );
+		}
+
+		// Verify PNG magic signature
+		if ( "\x89PNG\r\n\x1a\n" !== substr( $png_bytes, 0, 8 ) ) {
+			wp_send_json_error( array( 'message' => __( 'Signature PNG invalide.', 'mr-tee-editor' ) ), 400 );
+		}
+
+		$mesh_slug = isset( $_POST['mesh_name'] ) ? sanitize_key( (string) wp_unslash( $_POST['mesh_name'] ) ) : 'uv'; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		if ( '' === $mesh_slug ) {
+			$mesh_slug = 'uv';
+		}
+
+		$sub_dir   = 'uv_templates/' . gmdate( 'Y-m' );
+		$paths     = \MrTeeEditor\Export\PrintAssetGenerator::get_upload_dir( $sub_dir );
+		$base_name = sprintf( 'uv-%d-%s-%s.png', $product_id, $mesh_slug, substr( wp_generate_uuid4(), 0, 8 ) );
+		$unique_fn = wp_unique_filename( $paths['dir'], sanitize_file_name( $base_name ) );
+		$dest_file = trailingslashit( $paths['dir'] ) . $unique_fn;
+		$dest_url  = SceneGraphSchema::normalize_url_scheme( trailingslashit( $paths['url'] ) . $unique_fn );
+
+		if ( false === @file_put_contents( $dest_file, $png_bytes ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents, WordPress.PHP.NoSilencedErrors.Discouraged
+			wp_send_json_error( array( 'message' => __( 'Erreur lors de l\'enregistrement de la carte UV.', 'mr-tee-editor' ) ), 500 );
+		}
+
+		wp_send_json_success(
+			array(
+				'url'      => $dest_url,
+				'filename' => $unique_fn,
 			)
 		);
 	}

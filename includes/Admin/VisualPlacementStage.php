@@ -606,6 +606,25 @@ class VisualPlacementStage {
 						<span class="mr-tee-canvas-tool-sep" aria-hidden="true"></span>
 						<button type="button" class="mr-tee-canvas-tool-btn" data-action="reset-rot" title="<?php esc_attr_e( 'Réinitialiser la rotation à 0°', 'mr-tee-editor' ); ?>"><span aria-hidden="true">↺</span> 0°</button>
 						<button type="button" class="mr-tee-canvas-tool-btn" data-action="duplicate" title="<?php esc_attr_e( 'Dupliquer le champ actif', 'mr-tee-editor' ); ?>"><svg class="mr-tee-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><?php esc_html_e( 'Dupliquer', 'mr-tee-editor' ); ?></button>
+						<span class="mr-tee-canvas-tool-spacer" aria-hidden="true"></span>
+						<button type="button" class="mr-tee-canvas-tool-btn mr-tee-stage-3d-toggle" id="mr-tee-stage-3d-toggle" data-action="toggle-3d" aria-pressed="false" title="<?php esc_attr_e( 'Tester le placement en temps réel sur l\'objet 3D', 'mr-tee-editor' ); ?>">
+							<span aria-hidden="true">🧊</span> <span class="mr-tee-stage-3d-toggle-label"><?php esc_html_e( 'Aperçu 3D', 'mr-tee-editor' ); ?></span>
+						</button>
+					</div>
+
+					<!-- Inline Live 3D Studio Preview Stage (toggled from canvas toolbar) -->
+					<div class="mr-tee-studio-3d-panel" id="mr-tee-studio-3d-panel" hidden>
+						<div class="mr-tee-studio-3d-host" id="mr-tee-studio-3d-host"></div>
+						<div class="mr-tee-studio-3d-loader" id="mr-tee-studio-3d-loader" hidden>
+							<span class="spinner is-active"></span>
+							<span><?php esc_html_e( 'Chargement de l\'objet 3D...', 'mr-tee-editor' ); ?></span>
+						</div>
+						<div class="mr-tee-studio-3d-controls">
+							<button type="button" class="button button-small" id="mr-tee-studio-3d-reset"><?php esc_html_e( '↺ Recentrer', 'mr-tee-editor' ); ?></button>
+							<button type="button" class="button button-small" id="mr-tee-studio-3d-spin" aria-pressed="true"><?php esc_html_e( '⟳ Rotation', 'mr-tee-editor' ); ?></button>
+							<button type="button" class="button button-small" id="mr-tee-studio-3d-config"><?php esc_html_e( '⚙ Réglages 3D', 'mr-tee-editor' ); ?></button>
+							<button type="button" class="button button-primary button-small" id="mr-tee-studio-3d-back"><?php esc_html_e( '← Retour 2D', 'mr-tee-editor' ); ?></button>
+						</div>
 					</div>
 
 					<div

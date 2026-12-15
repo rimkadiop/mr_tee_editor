@@ -474,23 +474,24 @@ class ProductPageRenderer {
 		$http_host   = isset( $_SERVER['HTTP_HOST'] ) ? preg_replace( '/:\d+$/', '', sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) ) : '';
 		$same_orig   = ! $url_host || $url_host === $site_host || ( $http_host && $url_host === $http_host );
 		$base_path   = ( $same_orig && ! empty( $base_parsed['path'] ) ) ? trailingslashit( $base_parsed['path'] ) : trailingslashit( MR_TEE_EDITOR_URL );
-		$entry_ver   = self::get_asset_version( 'assets/js/mr-tee-frontend.js' );
-		$mod_ver     = MR_TEE_EDITOR_VERSION;
+		$entry_ver = self::get_asset_version( 'assets/js/mr-tee-frontend.js' );
 
 		printf(
 			"<link rel=\"modulepreload\" href=\"%s\" />\n",
 			esc_url( $base_path . 'assets/js/mr-tee-frontend.js?ver=' . $entry_ver )
 		);
 
+		// Keep each query string synced with the exact ES import specifier in mr-tee-frontend.js
+		// so every preloaded module is a 100% cache hit (never double-fetched).
 		$es_modules = array(
-			'state-store.js',
-			'scene-graph-engine.js',
-			'svg-renderer.js',
-			'dedicated-gallery.js',
-			'gallery-stage.js',
-			'form-controller.js',
+			'state-store.js'        => '2.7.4',
+			'scene-graph-engine.js' => '2.7.4',
+			'svg-renderer.js'       => '2.7.4',
+			'dedicated-gallery.js'  => '2.9.0',
+			'gallery-stage.js'      => '2.9.0',
+			'form-controller.js'    => '2.9.4',
 		);
-		foreach ( $es_modules as $mod_file ) {
+		foreach ( $es_modules as $mod_file => $mod_ver ) {
 			printf(
 				"<link rel=\"modulepreload\" href=\"%s\" />\n",
 				esc_url( $base_path . 'assets/js/modules/' . $mod_file . '?v=' . $mod_ver )
@@ -636,6 +637,11 @@ class ProductPageRenderer {
 		);
 		if ( isset( $localized_config['perso_visual'] ) && is_array( $localized_config['perso_visual'] ) ) {
 			unset( $localized_config['perso_visual']['perso_visual_cfg'] );
+		}
+		if ( empty( $localized_config['preview_3d']['enabled'] ) ) {
+			unset( $localized_config['preview_3d'] );
+		} else {
+			unset( $localized_config['preview_3d']['uv_template_url'], $localized_config['preview_3d']['model_filename'] );
 		}
 		if ( empty( $localized_config['repeater']['enabled'] ) ) {
 			unset( $localized_config['icons'] );
@@ -858,6 +864,11 @@ class ProductPageRenderer {
 				'zoomOut'           => __( 'Zoom −', 'mr-tee-editor' ),
 				'fullscreen'        => __( 'Agrandir l\'aperçu', 'mr-tee-editor' ),
 				'close'             => __( 'Fermer', 'mr-tee-editor' ),
+				'preview3dLabel'    => __( 'Aperçu 3D', 'mr-tee-editor' ),
+				'preview3dBack'     => __( 'Vue 2D', 'mr-tee-editor' ),
+				'preview3dHint'     => __( 'Glissez pour pivoter à 360°', 'mr-tee-editor' ),
+				'preview3dLoading'  => __( 'Chargement 3D...', 'mr-tee-editor' ),
+				'preview3dError'    => __( 'Impossible de charger l\'aperçu 3D sur cet appareil.', 'mr-tee-editor' ),
 				'previewBtn'        => __( 'Aperçu', 'mr-tee-editor' ),
 				'viewsLabel'        => __( 'Vues du produit', 'mr-tee-editor' ),
 				'thumbsLabel'       => __( 'Miniatures des vues', 'mr-tee-editor' ),

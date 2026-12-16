@@ -52,7 +52,7 @@ class MrTeeFrontendApp {
 	async loadPreview3D() {
 		if (this.preview3d) return this.preview3d;
 		if (!this._preview3dPromise) {
-			this._preview3dPromise = import('./modules/preview-3d-storefront.min.js?v=2.9.6')
+			this._preview3dPromise = import('./modules/preview-3d-storefront.min.js?v=2.9.8')
 				.then((mod) => {
 					this.preview3d = new mod.StorefrontPreview3D(this);
 					return this.preview3d;
@@ -71,27 +71,80 @@ class MrTeeFrontendApp {
 		}
 		const galleryRoot = document.getElementById('mr-tee-gallery-root');
 		if (!galleryRoot) return;
-		const btn = galleryRoot.querySelector('.mr-tee-3d-toggle-btn');
-		if (!btn) return;
-		btn.addEventListener('click', (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			this._hasUserInteracted = true;
+
+		const openPreview3D = () => {
+			const btn = galleryRoot.querySelector('.mr-tee-3d-toggle-btn');
+			const stageEl = galleryRoot.querySelector('.mr-tee-3d-stage');
+			const errEl = stageEl ? stageEl.querySelector('.mr-tee-3d-error') : null;
+			const loaderEl = stageEl ? stageEl.querySelector('.mr-tee-3d-loader') : null;
 			if (this.preview3d) {
-				this.preview3d.toggle();
+				this.preview3d.open();
 				return;
 			}
-			btn.classList.add('is-loading');
+			if (btn) btn.classList.add('is-loading');
+			if (stageEl) {
+				stageEl.hidden = false;
+				stageEl.classList.add('is-open', 'is-loading');
+			}
+			if (loaderEl) loaderEl.hidden = false;
+			if (errEl) {
+				errEl.textContent = '';
+				errEl.hidden = true;
+			}
+			galleryRoot.classList.add('is-3d-open');
 			this.loadPreview3D()
 				.then((ctrl) => {
-					btn.classList.remove('is-loading');
+					if (btn) btn.classList.remove('is-loading');
 					if (ctrl) ctrl.open();
 				})
 				.catch((err) => {
-					btn.classList.remove('is-loading');
+					if (btn) btn.classList.remove('is-loading');
+					if (loaderEl) loaderEl.hidden = true;
+					if (stageEl) stageEl.classList.remove('is-loading');
+					if (errEl) {
+						const i18n = (window.mrTeeProductData && window.mrTeeProductData.i18n) || {};
+						errEl.textContent = i18n.preview3dError || 'Impossible de charger l\'aperçu 3D sur cet appareil.';
+						errEl.hidden = false;
+					}
 					console.error('[MrTee 3D] Failed to load 3D module:', err);
 				});
+		};
+
+		// Delegated listener survives any gallery DOM updates and handles early taps on mobile
+		galleryRoot.addEventListener('click', (e) => {
+			const toggleBtn = e.target && e.target.closest ? e.target.closest('.mr-tee-3d-toggle-btn') : null;
+			if (toggleBtn) {
+				e.preventDefault();
+				e.stopPropagation();
+				this._hasUserInteracted = true;
+				if (this.preview3d) {
+					this.preview3d.toggle();
+				} else {
+					openPreview3D();
+				}
+				return;
+			}
+			const closeBtn = e.target && e.target.closest ? e.target.closest('.mr-tee-3d-close-btn') : null;
+			if (closeBtn && !this.preview3d) {
+				e.preventDefault();
+				e.stopPropagation();
+				const stageEl = galleryRoot.querySelector('.mr-tee-3d-stage');
+				if (stageEl) {
+					stageEl.classList.remove('is-open', 'is-loading');
+					stageEl.hidden = true;
+				}
+				galleryRoot.classList.remove('is-3d-open');
+			}
 		});
+
+		// Auto-launch interactive 3D preview on load for UV-mapped 3D products when configured
+		if (this.config.preview_3d.default_open_3d) {
+			requestAnimationFrame(() => {
+				if (galleryRoot.classList.contains('is-3d-open')) {
+					openPreview3D();
+				}
+			});
+		}
 	}
 
 	/**

@@ -829,11 +829,26 @@ class ProductGalleryRenderer {
 		$svg_icon_photo = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
 		$svg_icon_flip  = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>';
 
+		$p3d           = ! empty( $config['preview_3d'] ) && is_array( $config['preview_3d'] ) ? $config['preview_3d'] : array();
+		$p3d_enabled   = ! empty( $p3d['enabled'] );
+		$p3d_auto_open = $p3d_enabled && ! empty( $p3d['default_open_3d'] );
+		$p3d_label     = ! empty( $p3d['button_label'] ) ? (string) $p3d['button_label'] : __( 'Aperçu 3D', 'mr-tee-editor' );
+		$p3d_poster    = '';
+		if ( $p3d_enabled ) {
+			$thumb_id = get_post_thumbnail_id( $product_id );
+			if ( $thumb_id ) {
+				$poster_src = wp_get_attachment_image_url( $thumb_id, 'large' );
+				if ( $poster_src ) {
+					$p3d_poster = self::normalize_url_scheme( $poster_src );
+				}
+			}
+		}
+
 		ob_start();
 		?>
 		<div
 			id="mr-tee-gallery-root"
-			class="woocommerce-product-gallery images wp-block-woocommerce-product-image-gallery mr-tee-dedicated-gallery<?php echo $any_slide_lock ? ' mr-tee-gallery--aspect-locked' : ''; ?>"
+			class="woocommerce-product-gallery images wp-block-woocommerce-product-image-gallery mr-tee-dedicated-gallery<?php echo $any_slide_lock ? ' mr-tee-gallery--aspect-locked' : ''; ?><?php echo $p3d_auto_open ? ' is-3d-open' : ''; ?>"
 			data-product-id="<?php echo esc_attr( $product_id ); ?>"
 			data-columns="4"
 			data-slide-count="<?php echo esc_attr( $slide_count ); ?>"
@@ -951,17 +966,12 @@ class ProductGalleryRenderer {
 					</svg>
 				</button>
 
-				<?php
-				$p3d         = ! empty( $config['preview_3d'] ) && is_array( $config['preview_3d'] ) ? $config['preview_3d'] : array();
-				$p3d_enabled = ! empty( $p3d['enabled'] );
-				$p3d_label   = ! empty( $p3d['button_label'] ) ? (string) $p3d['button_label'] : __( 'Aperçu 3D', 'mr-tee-editor' );
-				?>
 				<?php if ( $p3d_enabled ) : ?>
 					<div class="mr-tee-3d-footer-bar">
 						<button
 							type="button"
 							class="mr-tee-3d-toggle-btn"
-							aria-expanded="false"
+							aria-expanded="<?php echo $p3d_auto_open ? 'true' : 'false'; ?>"
 							aria-controls="mr-tee-3d-stage"
 						>
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -973,7 +983,10 @@ class ProductGalleryRenderer {
 						</button>
 					</div>
 
-					<div class="mr-tee-3d-stage" id="mr-tee-3d-stage" hidden role="region" aria-label="<?php esc_attr_e( 'Aperçu 3D interactif', 'mr-tee-editor' ); ?>">
+					<div class="mr-tee-3d-stage<?php echo $p3d_auto_open ? ' is-open is-loading' : ''; ?>" id="mr-tee-3d-stage"<?php echo $p3d_auto_open ? '' : ' hidden'; ?> role="region" aria-label="<?php esc_attr_e( 'Aperçu 3D interactif', 'mr-tee-editor' ); ?>">
+						<?php if ( '' !== $p3d_poster ) : ?>
+							<img class="mr-tee-3d-poster" src="<?php echo esc_url( $p3d_poster ); ?>" alt="" aria-hidden="true" decoding="async" fetchpriority="high" />
+						<?php endif; ?>
 						<div class="mr-tee-3d-canvas-host"></div>
 
 						<div class="mr-tee-3d-topbar">
@@ -1002,7 +1015,7 @@ class ProductGalleryRenderer {
 							</button>
 						</div>
 
-						<div class="mr-tee-3d-loader" hidden>
+						<div class="mr-tee-3d-loader"<?php echo $p3d_auto_open ? '' : ' hidden'; ?>>
 							<span class="mr-tee-3d-spinner" aria-hidden="true"></span>
 							<span><?php esc_html_e( 'Chargement 3D...', 'mr-tee-editor' ); ?></span>
 						</div>

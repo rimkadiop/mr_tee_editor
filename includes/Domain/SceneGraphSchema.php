@@ -355,6 +355,7 @@ class SceneGraphSchema {
 			'uv_scale_x'      => 1.0,
 			'uv_scale_y'      => 1.0,
 			'auto_rotate'     => true,
+			'default_open_3d' => false,
 			'button_label'    => __( 'Aperçu 3D', 'mr-tee-editor' ),
 		);
 	}
@@ -439,6 +440,7 @@ class SceneGraphSchema {
 			'uv_scale_x'      => isset( $in['uv_scale_x'] ) ? round( max( 0.1, min( 4.0, floatval( $in['uv_scale_x'] ) ) ), 4 ) : 1.0,
 			'uv_scale_y'      => isset( $in['uv_scale_y'] ) ? round( max( 0.1, min( 4.0, floatval( $in['uv_scale_y'] ) ) ), 4 ) : 1.0,
 			'auto_rotate'     => array_key_exists( 'auto_rotate', $in ) ? ! empty( $in['auto_rotate'] ) : true,
+			'default_open_3d' => ! empty( $in['default_open_3d'] ),
 			'button_label'    => $btn_label,
 		);
 	}

@@ -1226,11 +1226,11 @@
 .mr-tee-locked-aspect-ratio .woocommerce-product-gallery__image,
 .mr-tee-locked-aspect-ratio .woocommerce-product-gallery__wrapper > div,
 .mr-tee-locked-aspect-ratio .woocommerce-product-gallery .flex-viewport,
-.mr-tee-locked-aspect-ratio .woocommerce-product-gallery,
+.mr-tee-locked-aspect-ratio .woocommerce-product-gallery:not(#mr-tee-gallery-root),
 .mr-tee-locked-aspect-ratio .product-gallery-slider .slide,
 .mr-tee-locked-aspect-ratio .product-gallery-slider .flickity-viewport,
-.mr-tee-locked-aspect-ratio .product-images.woocommerce-product-gallery,
-.mr-tee-locked-aspect-ratio .wp-block-woocommerce-product-image-gallery,
+.mr-tee-locked-aspect-ratio .product-images.woocommerce-product-gallery:not(#mr-tee-gallery-root),
+.mr-tee-locked-aspect-ratio .wp-block-woocommerce-product-image-gallery:not(#mr-tee-gallery-root),
 .mr-tee-locked-aspect-ratio .wc-block-product-gallery-large-image,
 .mr-tee-locked-aspect-ratio .wc-block-components-product-image {
 	aspect-ratio: var(--mr-tee-aspect-ratio, 1 / 1) !important;

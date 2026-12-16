@@ -233,6 +233,11 @@ class EngineSelectorMetabox {
 										<span><?php esc_html_e( 'Libellé du bouton :', 'mr-tee-editor' ); ?></span>
 										<input type="text" id="mr_tee_3d_button_label" name="mr_tee_config[preview_3d][button_label]" value="<?php echo esc_attr( $p3d_btn_label ); ?>" class="regular-text" placeholder="<?php esc_attr_e( 'Aperçu 3D', 'mr-tee-editor' ); ?>" />
 									</label>
+									<label for="mr_tee_3d_default_open_3d" class="mr-tee-3d-inline-label" style="margin-top:6px;">
+										<input type="hidden" name="mr_tee_config[preview_3d][default_open_3d]" value="0" />
+										<input type="checkbox" id="mr_tee_3d_default_open_3d" name="mr_tee_config[preview_3d][default_open_3d]" value="1" <?php checked( ! empty( $preview_3d['default_open_3d'] ) ); ?> />
+										<span><?php esc_html_e( 'Afficher la vue 3D dès l\'ouverture de la fiche produit (recommandé pour les .glb à carte UV)', 'mr-tee-editor' ); ?></span>
+									</label>
 								</div>
 							</div>
 
@@ -277,8 +282,15 @@ class EngineSelectorMetabox {
 													<input type="checkbox" id="mr_tee_3d_uv_sync_dims" checked />
 													<span><?php esc_html_e( 'Verrouiller automatiquement le ratio et les dimensions physiques (Objet Plat)', 'mr-tee-editor' ); ?></span>
 												</label>
+												<label class="mr-tee-3d-uv-opt">
+													<input type="checkbox" id="mr_tee_3d_uv_auto_zone" checked />
+													<span><?php esc_html_e( 'Centrer & orienter automatiquement le 1er champ sur la face avant 3D', 'mr-tee-editor' ); ?></span>
+												</label>
 												<button type="button" class="button button-primary" id="mr_tee_3d_apply_uv_btn">
-													<span aria-hidden="true">🗺️</span> <?php esc_html_e( 'Appliquer la carte UV comme fond du Studio 2D', 'mr-tee-editor' ); ?>
+													<span aria-hidden="true">🗺️</span> <?php esc_html_e( 'Appliquer la carte UV + Configurer le Studio 2D', 'mr-tee-editor' ); ?>
+												</button>
+												<button type="button" class="button button-secondary" id="mr_tee_3d_auto_zone_btn">
+													<span aria-hidden="true">🎯</span> <?php esc_html_e( 'Auto-centrer le champ actif sur la face avant 3D', 'mr-tee-editor' ); ?>
 												</button>
 												<button type="button" class="button button-secondary" id="mr_tee_3d_go_studio_btn">
 													<?php esc_html_e( 'Ouvrir le Studio Visuel 2D →', 'mr-tee-editor' ); ?>

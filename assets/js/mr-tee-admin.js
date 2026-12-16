@@ -709,7 +709,7 @@
 			if (this._preview3dAdmin) return this._preview3dAdmin;
 			if (!this._preview3dAdminPromise) {
 				const baseUrl = (window.mrTeeAdminData && window.mrTeeAdminData.pluginUrl) || '';
-				const modUrl = this.normalizeAdminAssetUrl(`${baseUrl}assets/js/modules/preview-3d-admin.js?v=2.9.2`);
+				const modUrl = this.normalizeAdminAssetUrl(`${baseUrl}assets/js/modules/preview-3d-admin.js?v=2.9.8`);
 				this._preview3dAdminPromise = import(modUrl)
 					.then((mod) => {
 						this._preview3dAdmin = new mod.AdminPreview3DController(this);
@@ -728,7 +728,7 @@
 		 * optionally locking physical dimensions & flat_object aspect ratio to match the 3D mesh UV 1:1.
 		 *
 		 * @param {string} uvUrl Saved UV template PNG URL.
-		 * @param {Object} opts { realWidth, realHeight, unit, syncDims }
+		 * @param {Object} opts { realWidth, realHeight, unit, syncDims, autoZone }
 		 */
 		applyUvTemplateToActiveView(uvUrl, opts = {}) {
 			if (!uvUrl) return;
@@ -752,8 +752,66 @@
 			this.syncHiddenMultiViewJson();
 			this._cachedStageRatio = 0;
 			this.recalculateDimensions();
+			if (opts.autoZone) {
+				this.applyAutoZoneToField(opts.autoZone, 0);
+			}
 			this.renderAllBoxesPreviews();
 			this.markDirty();
+		}
+
+		/**
+		 * Position and orient a field onto an auto-detected 3D front printable UV zone.
+		 *
+		 * @param {Object} zone { box_left, box_top, box_width, box_height, box_rotate }
+		 * @param {number|null} preferredIdx Optional field index (defaults to active field or 0).
+		 * @return {boolean}
+		 */
+		applyAutoZoneToField(zone, preferredIdx = null) {
+			if (!zone || typeof zone !== 'object') return false;
+			const $boxes = $('#mr-tee-boxes-container .mr-tee-field-box:not(.is-other-side)');
+			if (!$boxes.length) return false;
+
+			let $target = null;
+			if (preferredIdx !== null && preferredIdx !== undefined) {
+				const $byIdx = $boxes.filter(`[data-field-index="${preferredIdx}"]`);
+				if ($byIdx.length) $target = $byIdx.first();
+			}
+			if (!$target) {
+				const $active = $boxes.filter('.is-active');
+				$target = $active.length ? $active.first() : $boxes.first();
+			}
+			const idx = parseInt($target.attr('data-field-index'), 10);
+			if (Number.isNaN(idx)) return false;
+
+			const bl = Math.max(0, Math.min(95, parseFloat(zone.box_left) || 20));
+			const bt = Math.max(0, Math.min(95, parseFloat(zone.box_top) || 30));
+			const bw = Math.max(5, Math.min(100 - bl, parseFloat(zone.box_width) || 30));
+			const bh = Math.max(5, Math.min(100 - bt, parseFloat(zone.box_height) || 18));
+			const br = parseFloat(zone.box_rotate) || 0;
+
+			$(`#mr_tee_field_left_${idx}`).val(bl.toFixed(1));
+			$(`#mr_tee_field_top_${idx}`).val(bt.toFixed(1));
+			$(`#mr_tee_field_width_${idx}`).val(bw.toFixed(1));
+			$(`#mr_tee_field_height_${idx}`).val(bh.toFixed(1));
+			$(`#mr_tee_field_rotate_${idx}`).val(br.toFixed(1));
+
+			$target.css({
+				left: `${bl}%`,
+				top: `${bt}%`,
+				width: `${bw}%`,
+				height: `${bh}%`,
+				transform: Math.abs(br) > 0.01 ? `rotate(${br}deg)` : 'none',
+			});
+
+			if (typeof this.syncActiveViewPlacementForField === 'function') {
+				this.syncActiveViewPlacementForField(idx);
+			}
+			if (typeof this.syncAllFieldPlacementsJson === 'function') {
+				this.syncAllFieldPlacementsJson();
+			}
+			this.renderAllBoxesPreviews();
+			this.markDirty();
+			return true;
 		}
 
 		/**

@@ -130,11 +130,18 @@ void main() {
 `;
 
 const STUDIO_FRAGMENT_SHADER = /* glsl */ `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
+#else
+precision mediump float;
+#endif
 
 uniform vec3 uBaseColor;
 uniform sampler2D uMap;
 uniform float uHasMap;
+uniform sampler2D uModelMap;
+uniform float uHasModelMap;
+uniform float uModelMapStrength;
 uniform vec2 uUvOffset;
 uniform vec2 uUvScale;
 uniform float uUvFlipY;
@@ -158,8 +165,15 @@ void main() {
 	}
 	vec3 V = normalize(vViewPos);
 
-	// Base albedo from solid color and optional live design / glTF texture
-	vec3 albedo = uBaseColor;
+	// Preserve original baked glTF diffuse / soft AO texture (tinted by uBaseColor when needed)
+	vec3 baseAlbedo = uBaseColor;
+	if (uHasModelMap > 0.5) {
+		vec3 modelTex = texture2D(uModelMap, vUv).rgb;
+		baseAlbedo = mix(uBaseColor, uBaseColor * modelTex, clamp(uModelMapStrength, 0.0, 1.0));
+	}
+
+	// Composite live transparent SVG design canvas (uMap) directly over baseAlbedo
+	vec3 albedo = baseAlbedo;
 	if (uHasMap > 0.5) {
 		vec2 sampleUv = vUv;
 		if (uUvFlipY > 0.5) {
@@ -170,11 +184,11 @@ void main() {
 		if (uIsPrintSurface > 0.5) {
 			if (sampleUv.x >= 0.0 && sampleUv.x <= 1.0 && sampleUv.y >= 0.0 && sampleUv.y <= 1.0) {
 				vec4 tex = texture2D(uMap, sampleUv);
-				albedo = mix(uBaseColor, tex.rgb, tex.a);
+				albedo = mix(baseAlbedo, tex.rgb, tex.a);
 			}
 		} else {
 			vec4 tex = texture2D(uMap, sampleUv);
-			albedo = uBaseColor * tex.rgb;
+			albedo = baseAlbedo * tex.rgb;
 		}
 	}
 
@@ -245,7 +259,11 @@ void main() {
 `;
 
 const SHADOW_FRAGMENT_SHADER = /* glsl */ `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
+#else
+precision mediump float;
+#endif
 varying vec2 vUv;
 void main() {
 	float d = length((vUv - vec2(0.5)) * 2.0);
@@ -1183,8 +1201,12 @@ export async function rasterizeSvgToCanvas(svgMarkup, opts = {}) {
 		if (canvas.width !== width) canvas.width = width;
 		if (canvas.height !== height) canvas.height = height;
 		const ctx = canvas.getContext('2d');
-		ctx.fillStyle = baseColor;
-		ctx.fillRect(0, 0, width, height);
+		if (baseColor && baseColor !== 'transparent') {
+			ctx.fillStyle = baseColor;
+			ctx.fillRect(0, 0, width, height);
+		} else {
+			ctx.clearRect(0, 0, width, height);
+		}
 		return canvas;
 	}
 
@@ -1250,8 +1272,11 @@ export async function rasterizeSvgToCanvas(svgMarkup, opts = {}) {
 				if (canvas.height !== height) canvas.height = height;
 				const ctx = canvas.getContext('2d');
 				ctx.save();
-				ctx.fillStyle = baseColor;
-				ctx.fillRect(0, 0, width, height);
+				ctx.clearRect(0, 0, width, height);
+				if (baseColor && baseColor !== 'transparent') {
+					ctx.fillStyle = baseColor;
+					ctx.fillRect(0, 0, width, height);
+				}
 				ctx.imageSmoothingEnabled = true;
 				ctx.imageSmoothingQuality = 'high';
 				ctx.drawImage(img, drawX, drawY, drawW, drawH);
@@ -1346,35 +1371,47 @@ export class MrTee3DViewer {
 		const width = Math.max(120, Math.round(rect.width || this.container.clientWidth || 360));
 		const height = Math.max(120, Math.round(rect.height || this.container.clientHeight || 360));
 		const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-		const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2);
+		const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+		const wantPreserve = Boolean(this.options.preserveDrawingBuffer);
 
-		try {
-			this.renderer = new Renderer({
-				dpr,
-				alpha: true,
-				antialias: true,
-				premultipliedAlpha: true,
-				preserveDrawingBuffer: true,
-				powerPreference: 'default',
-			});
-		} catch (err) {
-			throw new Error('WebGL unavailable on this device.');
+		// Progressive WebGL fallback chain for constrained mobile GPUs & Android/iOS WebViews
+		const attempts = [
+			{ dpr, alpha: true, antialias: true, premultipliedAlpha: true, preserveDrawingBuffer: wantPreserve, powerPreference: 'default' },
+			{ dpr: Math.min(dpr, 1.25), alpha: true, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: wantPreserve, powerPreference: 'default' },
+			{ dpr: 1, alpha: true, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, webgl: 1 },
+		];
+		let lastErr = null;
+		for (const cfg of attempts) {
+			try {
+				const r = new Renderer(cfg);
+				if (r && r.gl) {
+					this.renderer = r;
+					break;
+				}
+			} catch (err) {
+				lastErr = err;
+			}
 		}
 		this.gl = this.renderer && this.renderer.gl;
 		if (!this.gl) {
-			throw new Error('WebGL context could not be created.');
+			throw new Error((lastErr && lastErr.message) || 'WebGL context could not be created.');
+		}
+		// Enable 32-bit indices on WebGL1 mobile devices whenever supported
+		if (this.renderer && !this.renderer.isWebgl2 && typeof this.gl.getExtension === 'function') {
+			try { this.gl.getExtension('OES_element_index_uint'); } catch (e) {}
 		}
 		this.gl.clearColor(0, 0, 0, 0);
 
 		const canvas = this.gl.canvas;
 		canvas.className = 'mr-tee-3d-canvas';
-		canvas.style.width = '100%';
-		canvas.style.height = '100%';
 		canvas.style.display = 'block';
 		canvas.style.touchAction = 'none';
 		this.container.appendChild(canvas);
 
 		this.renderer.setSize(width, height);
+		// Keep responsive 100% CSS fill AFTER OGL setSize() (which writes pixel width/height)
+		canvas.style.width = '100%';
+		canvas.style.height = '100%';
 
 		this.scene = new Transform();
 		this.modelRoot = new Transform();
@@ -1468,14 +1505,22 @@ export class MrTee3DViewer {
 			this._resizeObserver.observe(this.container);
 		}
 
-		// Pause GPU rendering automatically when scrolled far out of the viewport,
-		// with mobile visualViewport/touch safety so Android WebView soft keyboards never freeze renders
+		// Pause GPU rendering ONLY when truly scrolled outside the viewport (guard against mobile
+		// IntersectionObserver false-negatives on freshly unhidden position:absolute stages)
 		if (typeof window !== 'undefined' && typeof window.IntersectionObserver === 'function') {
 			this._intersectionObserver = new window.IntersectionObserver((entries) => {
 				if (this._destroyed || !entries || !entries.length) return;
-				const visible = entries.some((entry) => entry.isIntersecting);
-				this.setVisible(visible);
-			}, { threshold: 0.01 });
+				const intersecting = entries.some((entry) => entry.isIntersecting);
+				if (!intersecting && this.container) {
+					const r = this.container.getBoundingClientRect();
+					const vh = window.innerHeight || 1000;
+					if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh) {
+						this.setVisible(true);
+						return;
+					}
+				}
+				this.setVisible(intersecting);
+			}, { threshold: 0 });
 			this._intersectionObserver.observe(this.container);
 		}
 
@@ -1514,6 +1559,10 @@ export class MrTee3DViewer {
 		const width = Math.max(100, Math.round(rect.width || this.container.clientWidth || 320));
 		const height = Math.max(100, Math.round(rect.height || this.container.clientHeight || 320));
 		this.renderer.setSize(width, height);
+		if (this.gl && this.gl.canvas) {
+			this.gl.canvas.style.width = '100%';
+			this.gl.canvas.style.height = '100%';
+		}
 		if (this.camera) {
 			this.camera.perspective({ aspect: width / height });
 		}
@@ -1523,6 +1572,8 @@ export class MrTee3DViewer {
 	createStudioProgram({
 		baseColor = [1, 1, 1],
 		texture = null,
+		modelMap = null,
+		modelMapStrength = 0.0,
 		isPrintSurface = false,
 		doubleSided = false,
 		finish = null,
@@ -1537,6 +1588,9 @@ export class MrTee3DViewer {
 				uBaseColor: { value: new Color(baseColor[0], baseColor[1], baseColor[2]) },
 				uMap: { value: texture || this.dummyTexture },
 				uHasMap: { value: texture ? 1.0 : 0.0 },
+				uModelMap: { value: modelMap || this.dummyTexture },
+				uHasModelMap: { value: modelMap ? 1.0 : 0.0 },
+				uModelMapStrength: { value: modelMapStrength || 0.0 },
 				uUvOffset: { value: [this.options.uvOffsetX || 0, this.options.uvOffsetY || 0] },
 				uUvScale: { value: [this.options.uvScaleX || 1, this.options.uvScaleY || 1] },
 				uUvFlipY: { value: this.options.uvFlipY ? 1.0 : 0.0 },
@@ -1663,6 +1717,9 @@ export class MrTee3DViewer {
 			uvBounds: uvStats,
 			vertexCount: (geo && geo.attributes && geo.attributes.position) ? Math.round(geo.attributes.position.data.length / 3) : 0,
 			gltfMaterial: meta.gltfMaterial || null,
+			modelMap: meta.modelMap || null,
+			modelMapStrength: meta.modelMapStrength || 0.0,
+			modelMapKind: meta.modelMapKind || '',
 			doubleSided: Boolean(meta.doubleSided),
 		};
 
@@ -1958,7 +2015,40 @@ export class MrTee3DViewer {
 
 		// Replace default NormalProgram with studio lighting program & register metadata
 		const usedIds = new Set();
+		const usedTextures = new Set();
+		const allGltfTextures = new Set();
+		const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+		const maxModelTexDim = isMobile ? 1024 : 2048;
+
+		// Downcast 32-bit indices -> 16-bit whenever max index < 65535 (universal WebGL1 mobile safety + 50% less buffer RAM)
+		const downcastIndexIfSafe = (geo) => {
+			if (!geo || !geo.attributes || !geo.attributes.index) return;
+			const idxAttr = geo.attributes.index;
+			if (idxAttr.type !== 5125 || !(idxAttr.data instanceof Uint32Array)) return;
+			const src = idxAttr.data;
+			let maxIdx = 0;
+			for (let i = 0; i < src.length; i++) {
+				if (src[i] > maxIdx) maxIdx = src[i];
+				if (maxIdx >= 65535) return;
+			}
+			const u16 = new Uint16Array(src.length);
+			for (let i = 0; i < src.length; i++) u16[i] = src[i];
+			const prevBuf = idxAttr.buffer;
+			idxAttr.data = u16;
+			idxAttr.type = 5123; // UNSIGNED_SHORT
+			idxAttr.buffer = gl.createBuffer();
+			gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxAttr.buffer);
+			gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, u16, gl.STATIC_DRAW);
+			idxAttr.needsUpdate = false;
+			if (prevBuf) {
+				try { gl.deleteBuffer(prevBuf); } catch (e) {}
+			}
+		};
+
+		const pendingModelMaps = [];
+
 		discoveredMeshes.forEach(({ mesh, nodeName }, idx) => {
+			downcastIndexIfSafe(mesh.geometry);
 			ensureGeometryNormals(gl, mesh.geometry);
 			ensureGeometryUv(gl, mesh.geometry);
 
@@ -1980,25 +2070,36 @@ export class MrTee3DViewer {
 			const bcf = (gltfMat && Array.isArray(gltfMat.baseColorFactor))
 				? [gltfMat.baseColorFactor[0], gltfMat.baseColorFactor[1], gltfMat.baseColorFactor[2]]
 				: [0.96, 0.96, 0.96];
-			const origTex = (gltfMat && gltfMat.baseColorTexture && gltfMat.baseColorTexture.texture)
+
+			if (gltfMat) {
+				['baseColorTexture', 'occlusionTexture', 'normalTexture', 'metallicRoughnessTexture', 'emissiveTexture'].forEach((k) => {
+					if (gltfMat[k] && gltfMat[k].texture) allGltfTextures.add(gltfMat[k].texture);
+				});
+			}
+
+			const diffTex = (gltfMat && gltfMat.baseColorTexture && gltfMat.baseColorTexture.texture)
 				? gltfMat.baseColorTexture.texture
 				: null;
+			const occTex = (!diffTex && gltfMat && gltfMat.occlusionTexture && gltfMat.occlusionTexture.texture)
+				? gltfMat.occlusionTexture.texture
+				: null;
+			const modelMap = diffTex || occTex || null;
+			const modelMapStrength = diffTex ? 1.0 : (occTex ? 0.45 : 0.0);
+			const modelMapKind = diffTex ? 'diffuse' : (occTex ? 'occlusion' : '');
+
+			if (modelMap) {
+				usedTextures.add(modelMap);
+				pendingModelMaps.push(modelMap);
+			}
 
 			mesh.program = this.createStudioProgram({
 				baseColor: bcf,
-				texture: origTex,
+				texture: null,
+				modelMap,
+				modelMapStrength,
 				isPrintSurface: false,
 				doubleSided: Boolean(gltfMat && gltfMat.doubleSided),
 			});
-
-			// Wait for async embedded image texture load to wake renderer
-			if (origTex && Array.isArray(gltf.images)) {
-				gltf.images.forEach((im) => {
-					if (im && im.ready && typeof im.ready.then === 'function') {
-						im.ready.then(() => this.requestRender()).catch(() => {});
-					}
-				});
-			}
 
 			this._registerMesh(mesh, {
 				name: uniqueId,
@@ -2007,9 +2108,62 @@ export class MrTee3DViewer {
 				materialName: matName,
 				role: 'body',
 				gltfMaterial: gltfMat,
+				modelMap,
+				modelMapStrength,
+				modelMapKind,
 				doubleSided: Boolean(gltfMat && gltfMat.doubleSided),
 			});
 		});
+
+		// Free unused PBR GPU textures (normal/roughness/emissive) immediately to save up to ~48 MB VRAM on mobile
+		for (const tex of allGltfTextures) {
+			if (!usedTextures.has(tex) && tex && tex.texture) {
+				try { gl.deleteTexture(tex.texture); } catch (e) {}
+				tex.image = null;
+			}
+		}
+
+		// Await active embedded diffuse/AO images (max 3s) and downsample >1024px textures on mobile
+		if (pendingModelMaps.length > 0 && Array.isArray(gltf.images)) {
+			const readyList = gltf.images
+				.filter((im) => im && im.texture && usedTextures.has(im.texture) && im.ready && typeof im.ready.then === 'function')
+				.map((im) => Promise.race([
+					im.ready.catch(() => null),
+					new Promise((r) => setTimeout(r, 3000)),
+				]));
+			if (readyList.length > 0) {
+				await Promise.all(readyList);
+			}
+			for (const tex of usedTextures) {
+				if (!tex || !tex.image) continue;
+				const img = tex.image;
+				const nw = img.naturalWidth || img.width || 0;
+				const nh = img.naturalHeight || img.height || 0;
+				if (nw > maxModelTexDim || nh > maxModelTexDim) {
+					try {
+						const scale = maxModelTexDim / Math.max(nw, nh);
+						const c = document.createElement('canvas');
+						c.width = Math.max(2, Math.round(nw * scale));
+						c.height = Math.max(2, Math.round(nh * scale));
+						const ctx = c.getContext('2d');
+						ctx.imageSmoothingEnabled = true;
+						ctx.imageSmoothingQuality = 'high';
+						ctx.drawImage(img, 0, 0, c.width, c.height);
+						tex.image = c;
+					} catch (e) {}
+				}
+				const cw = (tex.image && (tex.image.width || tex.image.naturalWidth)) || 0;
+				const ch = (tex.image && (tex.image.height || tex.image.naturalHeight)) || 0;
+				const isPot = cw > 0 && ch > 0 && (cw & (cw - 1)) === 0 && (ch & (ch - 1)) === 0;
+				if (!this.renderer.isWebgl2 && !isPot) {
+					tex.wrapS = gl.CLAMP_TO_EDGE;
+					tex.wrapT = gl.CLAMP_TO_EDGE;
+					tex.generateMipmaps = false;
+					tex.minFilter = gl.LINEAR;
+				}
+				tex.needsUpdate = true;
+			}
+		}
 
 		// Auto-select printable mesh if configured targetMesh doesn't match any mesh
 		if (!this._findMatchingEntries(this.options.targetMesh).length) {
@@ -2020,6 +2174,192 @@ export class MrTee3DViewer {
 		}
 
 		this._initialCamera = { ...SHAPE_PRESETS.custom_glb.camera };
+	}
+
+	/**
+	 * Automatically detect the dominant front-facing printable UV zone and exact upright text rotation
+	 * (0, 90, -90, or 180 deg) for any uploaded UV-mapped .glb model.
+	 *
+	 * @param {string} targetMesh Optional target mesh name.
+	 * @return {Object|null} { box_left, box_top, box_width, box_height, box_rotate }
+	 */
+	detectFrontPrintZone(targetMesh = '') {
+		const meshName = targetMesh || this.options.targetMesh;
+		const entry = this._findMatchingEntries(meshName)[0] || this.guessPrintableMesh();
+		if (!entry || !entry.hasUv || !entry.mesh || !entry.mesh.geometry) return null;
+
+		this.modelRoot.updateMatrixWorld(true);
+		const geo = entry.mesh.geometry;
+		const pos = geo.attributes.position && geo.attributes.position.data;
+		const norm = geo.attributes.normal && geo.attributes.normal.data;
+		const uv = geo.attributes.uv && geo.attributes.uv.data;
+		const idx = geo.attributes.index ? geo.attributes.index.data : null;
+		if (!pos || !uv) return null;
+
+		const wm = entry.mesh.worldMatrix;
+		const v0 = new Vec3(), v1 = new Vec3(), v2 = new Vec3();
+		const e1 = new Vec3(), e2 = new Vec3(), fn = new Vec3();
+		const triCount = idx ? Math.floor(idx.length / 3) : Math.floor(pos.length / 9);
+		const step = Math.max(1, Math.floor(triCount / 4000));
+
+		const frontTris = [];
+		for (let t = 0; t < triCount; t += step) {
+			const i0 = idx ? idx[t * 3] : t * 3;
+			const i1 = idx ? idx[t * 3 + 1] : t * 3 + 1;
+			const i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
+
+			v0.set(pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2]).applyMatrix4(wm);
+			v1.set(pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2]).applyMatrix4(wm);
+			v2.set(pos[i2 * 3], pos[i2 * 3 + 1], pos[i2 * 3 + 2]).applyMatrix4(wm);
+
+			e1.sub(v1, v0);
+			e2.sub(v2, v0);
+			fn.cross(e1, e2);
+			const area = fn.len() * 0.5;
+			if (area < 1e-7) continue;
+			fn.normalize();
+
+			// Front-facing triangles (+Z camera side) near central silhouette
+			if (fn.z < 0.55) continue;
+			const cx = (v0.x + v1.x + v2.x) / 3;
+			const cy = (v0.y + v1.y + v2.y) / 3;
+			if (Math.abs(cx) > 0.45 || Math.abs(cy) > 0.50) continue;
+
+			const u0 = uv[i0 * 2], vv0 = uv[i0 * 2 + 1];
+			const u1 = uv[i1 * 2], vv1 = uv[i1 * 2 + 1];
+			const u2 = uv[i2 * 2], vv2 = uv[i2 * 2 + 1];
+			const du1 = u1 - u0, dv1 = vv1 - vv0;
+			const du2 = u2 - u0, dv2 = vv2 - vv0;
+			const det = du1 * dv2 - du2 * dv1;
+			if (Math.abs(det) < 1e-8) continue;
+
+			const invDet = 1 / det;
+			// World-space +U and +V tangent directions (dP/dU, dP/dV)
+			const dUx = (e1.x * dv2 - e2.x * dv1) * invDet;
+			const dUy = (e1.y * dv2 - e2.y * dv1) * invDet;
+			const dVx = (-e1.x * du2 + e2.x * du1) * invDet;
+			const dVy = (-e1.y * du2 + e2.y * du1) * invDet;
+
+			const mu = (u0 + u1 + u2) / 3;
+			const mv = (vv0 + vv1 + vv2) / 3;
+			if (mu < 0 || mu > 1 || mv < 0 || mv > 1) continue;
+
+			frontTris.push({ u: mu, v: mv, area, dUx, dUy, dVx, dVy });
+		}
+
+		if (frontTris.length < 4) {
+			return { box_left: 20, box_top: 32, box_width: 60, box_height: 28, box_rotate: 0 };
+		}
+
+		// Cluster front-facing UVs in a 16x16 grid and pick the largest contiguous island
+		const G = 16;
+		const cells = new Float32Array(G * G);
+		for (const tr of frontTris) {
+			const gx = Math.min(G - 1, Math.max(0, Math.floor(tr.u * G)));
+			const gy = Math.min(G - 1, Math.max(0, Math.floor(tr.v * G)));
+			cells[gy * G + gx] += tr.area;
+		}
+		const visited = new Uint8Array(G * G);
+		let bestCells = [];
+		let bestScore = -1;
+		for (let i = 0; i < G * G; i++) {
+			if (visited[i] || cells[i] <= 0) continue;
+			const queue = [i];
+			visited[i] = 1;
+			const comp = [];
+			let score = 0;
+			while (queue.length) {
+				const cur = queue.pop();
+				comp.push(cur);
+				score += cells[cur];
+				const x = cur % G, y = Math.floor(cur / G);
+				const nbrs = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+				for (const [nx, ny] of nbrs) {
+					if (nx < 0 || nx >= G || ny < 0 || ny >= G) continue;
+					const ni = ny * G + nx;
+					if (!visited[ni] && cells[ni] > 0) {
+						visited[ni] = 1;
+						queue.push(ni);
+					}
+				}
+			}
+			if (score > bestScore) {
+				bestScore = score;
+				bestCells = comp;
+			}
+		}
+
+		const cellSet = new Set(bestCells);
+		let minU = 1, maxU = 0, minV = 1, maxV = 0;
+		let sUx = 0, sUy = 0, sVx = 0, sVy = 0;
+		for (const tr of frontTris) {
+			const gx = Math.min(G - 1, Math.max(0, Math.floor(tr.u * G)));
+			const gy = Math.min(G - 1, Math.max(0, Math.floor(tr.v * G)));
+			if (!cellSet.has(gy * G + gx)) continue;
+			if (tr.u < minU) minU = tr.u;
+			if (tr.u > maxU) maxU = tr.u;
+			if (tr.v < minV) minV = tr.v;
+			if (tr.v > maxV) maxV = tr.v;
+			sUx += tr.dUx * tr.area;
+			sUy += tr.dUy * tr.area;
+			sVx += tr.dVx * tr.area;
+			sVy += tr.dVy * tr.area;
+		}
+
+		// Determine upright text rotation from world +U/+V directions
+		// In 2D canvas, text reads along +X_canvas (+U) with top at -Y_canvas (-V)
+		const uLen = Math.hypot(sUx, sUy) || 1;
+		const ux = sUx / uLen, uy = sUy / uLen;
+		let boxRotate = 0;
+		if (Math.abs(ux) >= Math.abs(uy)) {
+			boxRotate = ux >= 0 ? 0 : 180;
+		} else {
+			boxRotate = uy > 0 ? 90 : -90;
+		}
+
+		const spanU = Math.max(0.10, maxU - minU);
+		const spanV = Math.max(0.10, maxV - minV);
+		const padU = spanU * 0.14;
+		const padV = spanV * 0.18;
+		const w = Math.max(12, Math.min(62, (spanU - padU * 2) * 100));
+		const h = Math.max(10, Math.min(40, (spanV - padV * 2) * 100));
+		const cu = ((minU + maxU) / 2) * 100;
+		const cv = ((minV + maxV) / 2) * 100;
+
+		return {
+			box_left: Number(Math.max(1, Math.min(98 - w, cu - w / 2)).toFixed(1)),
+			box_top: Number(Math.max(1, Math.min(98 - h, cv - h / 2)).toFixed(1)),
+			box_width: Number(w.toFixed(1)),
+			box_height: Number(h.toFixed(1)),
+			box_rotate: boxRotate,
+		};
+	}
+
+	/**
+	 * Capture a clean studio hero PNG snapshot of the current 3D model (without grid overlays).
+	 *
+	 * @param {number} size Square output size in pixels.
+	 * @return {string} PNG data URL or empty string.
+	 */
+	captureStudioHeroDataUrl(size = 800) {
+		if (!this.renderer || !this.scene || !this.camera || !this.gl || !this.gl.canvas) return '';
+		try {
+			this.renderer.render({ scene: this.scene, camera: this.camera });
+			const out = document.createElement('canvas');
+			out.width = size;
+			out.height = size;
+			const ctx = out.getContext('2d');
+			const grad = ctx.createRadialGradient(size * 0.5, size * 0.42, size * 0.05, size * 0.5, size * 0.5, size * 0.68);
+			grad.addColorStop(0, '#ffffff');
+			grad.addColorStop(0.68, '#f1f5f9');
+			grad.addColorStop(1, '#e2e8f0');
+			ctx.fillStyle = grad;
+			ctx.fillRect(0, 0, size, size);
+			ctx.drawImage(this.gl.canvas, 0, 0, size, size);
+			return out.toDataURL('image/png');
+		} catch (e) {
+			return '';
+		}
 	}
 
 	/**
@@ -2225,6 +2565,12 @@ export class MrTee3DViewer {
 				u.uAmbientBoost.value = preset.ambientBoost;
 			}
 
+			if (u.uModelMap && u.uHasModelMap && u.uModelMapStrength) {
+				u.uModelMap.value = entry.modelMap || this.dummyTexture;
+				u.uHasModelMap.value = entry.modelMap ? 1.0 : 0.0;
+				u.uModelMapStrength.value = entry.modelMap ? (entry.modelMapStrength || 1.0) : 0.0;
+			}
+
 			if (isPrint) {
 				u.uBaseColor.value.set(baseRgb[0], baseRgb[1], baseRgb[2]);
 				const texSlot = this.printTextures.get(entry.name) || this.printTextures.get('__primary__');
@@ -2244,9 +2590,8 @@ export class MrTee3DViewer {
 					? entry.gltfMaterial.baseColorFactor
 					: [0.96, 0.96, 0.96];
 				u.uBaseColor.value.set(bcf[0], bcf[1], bcf[2]);
-				const origTex = entry.gltfMaterial.baseColorTexture && entry.gltfMaterial.baseColorTexture.texture;
-				u.uMap.value = origTex || this.dummyTexture;
-				u.uHasMap.value = origTex ? 1.0 : 0.0;
+				u.uMap.value = this.dummyTexture;
+				u.uHasMap.value = 0.0;
 			}
 		}
 
@@ -2269,7 +2614,8 @@ export class MrTee3DViewer {
 		const canMipmap = Boolean(this.renderer && this.renderer.isWebgl2)
 			|| (isPot(canvas.width) && isPot(canvas.height));
 		const minFilter = canMipmap ? this.gl.LINEAR_MIPMAP_LINEAR : this.gl.LINEAR;
-		const anisotropy = canMipmap ? 4 : 1;
+		const maxAniso = (this.renderer && this.renderer.parameters && this.renderer.parameters.maxAnisotropy) || 0;
+		const anisotropy = (canMipmap && maxAniso > 0) ? Math.min(4, maxAniso) : 0;
 
 		for (const key of keys) {
 			let slot = this.printTextures.get(key);
@@ -2317,12 +2663,20 @@ export class MrTee3DViewer {
 		if (this._destroyed) return false;
 		const meshName = opts.meshName || this.options.targetMesh || 'print_area';
 		const matches = this._findMatchingEntries(meshName);
-		const slotKey = (matches[0] && matches[0].name) || '__primary__';
+		const entry = matches[0] || null;
+		const slotKey = (entry && entry.name) || '__primary__';
 		const token = (this._textureTokenByMesh.get(slotKey) || 0) + 1;
 		this._textureTokenByMesh.set(slotKey, token);
 
-		const meshRatio = (matches[0] && matches[0].uvAspectRatio > 0.15) ? matches[0].uvAspectRatio : 0;
-		const ratio = Math.max(0.25, Math.min(5.0, meshRatio || parseFloat(opts.aspectRatio) || parseFloat(this.options.aspectRatio) || 1.0));
+		const hasModelMap = Boolean(entry && entry.modelMap);
+		let texAspectRatio = 0;
+		if (hasModelMap && entry.modelMap.image && entry.modelMap.image.width > 0 && entry.modelMap.image.height > 0) {
+			texAspectRatio = entry.modelMap.image.width / entry.modelMap.image.height;
+		} else if (hasModelMap) {
+			texAspectRatio = 1.0;
+		}
+		const meshRatio = (!hasModelMap && entry && entry.uvAspectRatio > 0.15) ? entry.uvAspectRatio : 0;
+		const ratio = Math.max(0.25, Math.min(5.0, texAspectRatio || meshRatio || parseFloat(opts.aspectRatio) || parseFloat(this.options.aspectRatio) || 1.0));
 		const maxDim = Math.max(256, Math.min(2048, opts.maxSize || 1024));
 
 		let texW = maxDim;
@@ -2340,7 +2694,7 @@ export class MrTee3DViewer {
 			canvas: existingCanvas || document.createElement('canvas'),
 			width: texW,
 			height: texH,
-			baseColor: opts.baseColor || this.options.baseColor || '#ffffff',
+			baseColor: hasModelMap ? 'transparent' : (opts.baseColor || this.options.baseColor || '#ffffff'),
 			alreadyInlined: Boolean(opts.alreadyInlined),
 		});
 
@@ -2388,6 +2742,12 @@ export class MrTee3DViewer {
 			aspectRatio = Math.max(0.35, Math.min(3.5, parseFloat(this.options.aspectRatio) || 1.5));
 			suggestedRealW = Number((15).toFixed(1));
 			suggestedRealH = Number((15 / aspectRatio).toFixed(1));
+		} else if (entry.modelMap) {
+			const texImg = entry.modelMap.image;
+			const imgRatio = (texImg && texImg.width > 0 && texImg.height > 0) ? (texImg.width / texImg.height) : 1.0;
+			aspectRatio = Math.max(0.25, Math.min(4.0, imgRatio));
+			suggestedRealW = 20;
+			suggestedRealH = Number((20 / aspectRatio).toFixed(1));
 		} else {
 			// Custom .glb: derive clean cm dimensions matching the mesh's UV surface aspect ratio
 			aspectRatio = Math.max(0.25, Math.min(4.0, entry.uvAspectRatio || 1.0));
@@ -2441,8 +2801,7 @@ export class MrTee3DViewer {
 			ctx.fillStyle = '#f1f5f9';
 			ctx.fillRect(0, 0, width, height);
 
-			// Fill actual UV triangles with clean printable base color
-			ctx.fillStyle = bgFill;
+			// Build UV island path
 			ctx.beginPath();
 			for (let t = 0; t < triCount; t++) {
 				const i0 = idxData ? idxData[t * 3] : t * 3;
@@ -2461,11 +2820,32 @@ export class MrTee3DViewer {
 				ctx.lineTo(u2, v2);
 				ctx.closePath();
 			}
+			ctx.fillStyle = bgFill;
 			ctx.fill();
+
+			// Composite original glTF diffuse/AO UV atlas clipped strictly inside the UV islands
+			const modelImg = entry.modelMap && entry.modelMap.image;
+			const hasReadyModelImg = modelImg && (
+				(modelImg.width > 1 && modelImg.height > 1)
+				|| (modelImg.naturalWidth > 1 && modelImg.naturalHeight > 1)
+			);
+			if (hasReadyModelImg) {
+				ctx.save();
+				ctx.clip();
+				if (entry.modelMapKind === 'occlusion') {
+					ctx.globalAlpha = entry.modelMapStrength || 0.45;
+				}
+				if (flipY) {
+					ctx.translate(0, height);
+					ctx.scale(1, -1);
+				}
+				ctx.drawImage(modelImg, 0, 0, width, height);
+				ctx.restore();
+			}
 
 			// Draw delicate UV boundary / wireframe only when requested or for non-rectangular UV maps
 			if (opts.showWireframe !== false) {
-				ctx.strokeStyle = 'rgba(100, 116, 139, 0.14)';
+				ctx.strokeStyle = hasReadyModelImg ? 'rgba(100, 116, 139, 0.08)' : 'rgba(100, 116, 139, 0.14)';
 				ctx.lineWidth = 1;
 				ctx.stroke();
 			}

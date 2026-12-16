@@ -10,7 +10,7 @@
  * @package MrTeeEditor\Assets\Modules
  */
 
-import { MrTee3DViewer, SHAPE_PRESETS } from './preview-3d-engine.js?v=2.9.2';
+import { MrTee3DViewer, SHAPE_PRESETS } from './preview-3d-engine.js?v=2.9.8';
 
 export class StorefrontPreview3D {
 	/**
@@ -236,6 +236,8 @@ export class StorefrontPreview3D {
 		this.setError('');
 
 		try {
+			// Let mobile browser lay out the newly visible stage before measuring canvas bounds
+			await new Promise((r) => requestAnimationFrame(() => r()));
 			await this.ensureViewerLoaded();
 			if (this.viewer) {
 				if (typeof this.viewer.setVisible === 'function') {
@@ -246,8 +248,15 @@ export class StorefrontPreview3D {
 				this.syncSpinButton(this.viewer.options.autoRotate);
 				this.viewer.renderNow();
 			}
-			this.setLoading(false);
 			await this.syncTexturesNow();
+			if (this.viewer && this.isOpen) {
+				requestAnimationFrame(() => {
+					if (!this.viewer || !this.isOpen) return;
+					if (typeof this.viewer.setVisible === 'function') this.viewer.setVisible(true);
+					this.viewer.resize();
+					this.viewer.renderNow();
+				});
+			}
 		} catch (err) {
 			console.error('[MrTee 3D Storefront] Failed to initialize 3D preview:', err);
 			const i18n = (window.mrTeeProductData && window.mrTeeProductData.i18n) || {};

@@ -11,7 +11,7 @@ import {
 	MrTee3DViewer,
 	SHAPE_PRESETS,
 	extractDocumentFontFaceCss,
-} from './preview-3d-engine.js?v=2.9.2';
+} from './preview-3d-engine.js?v=2.9.8';
 
 function escapeXmlAttr(str) {
 	return String(str === undefined || str === null ? '' : str)
@@ -337,6 +337,12 @@ export class AdminPreview3DController {
 			this.applyUvTemplateAs2DBackground();
 		});
 
+		// Auto-center active field onto detected front printable UV face
+		document.getElementById('mr_tee_3d_auto_zone_btn')?.addEventListener('click', (e) => {
+			e.preventDefault();
+			this.autoPlaceFieldOnFrontFace();
+		});
+
 		// Jump back to Studio Visuel 2D
 		document.getElementById('mr_tee_3d_go_studio_btn')?.addEventListener('click', (e) => {
 			e.preventDefault();
@@ -398,7 +404,7 @@ export class AdminPreview3DController {
 
 		if (!this.tabViewer) {
 			const st = this.readFormState();
-			this.tabViewer = new MrTee3DViewer(host, st);
+			this.tabViewer = new MrTee3DViewer(host, { ...st, preserveDrawingBuffer: true });
 			await this.reloadTabModel(true);
 		} else {
 			this.tabViewer.resize();
@@ -638,22 +644,51 @@ export class AdminPreview3DController {
 			if (fnHidden) fnHidden.value = json.data.filename || file.name;
 			if (fnSpan) fnSpan.textContent = json.data.filename || file.name;
 
-			// Auto-enable 3D preview when admin uploads a custom 3D model
+			// Auto-enable 3D preview & auto-open 3D on storefront when admin uploads a custom UV-mapped .glb
 			const enCb = document.getElementById('mr_tee_3d_enabled');
 			if (enCb && !enCb.checked) {
 				enCb.checked = true;
 				this.syncEnabledBadge();
 			}
+			const autoOpenCb = document.getElementById('mr_tee_3d_default_open_3d');
+			if (autoOpenCb && !autoOpenCb.checked) {
+				autoOpenCb.checked = true;
+			}
 			if (this.adminApp && typeof this.adminApp.markDirty === 'function') this.adminApp.markDirty();
 
 			await this.reloadTabModel(true);
 			const meshCount = this.lastMeshes.length;
-			this.setStatus('mr-tee-3d-glb-status', `✓ Modèle chargé (${meshCount} mesh${meshCount > 1 ? 'es' : ''} détecté${meshCount > 1 ? 's' : ''}). Sélectionnez la zone imprimable puis appliquez sa carte UV !`, 'success');
+			this.setStatus('mr-tee-3d-glb-status', `✓ Modèle chargé (${meshCount} mesh${meshCount > 1 ? 'es' : ''} détecté${meshCount > 1 ? 's' : ''}). Cliquez « Appliquer la carte UV + Configurer le Studio 2D » pour tout configurer en 1 clic !`, 'success');
 		} catch (err) {
 			this.setStatus('mr-tee-3d-glb-status', err.message || 'Erreur lors de l\'envoi du modèle 3D.', 'error');
 		} finally {
 			if (btn) btn.disabled = false;
 		}
+	}
+
+	async autoPlaceFieldOnFrontFace(preferredIdx = null) {
+		if (!this.tabViewer) {
+			await this.onTabActivated();
+		}
+		if (!this.tabViewer || typeof this.tabViewer.detectFrontPrintZone !== 'function') return null;
+		const st = this.readFormState();
+		const zone = this.tabViewer.detectFrontPrintZone(st.targetMesh);
+		if (!zone) {
+			this.setStatus('mr-tee-3d-uv-status', 'Impossible de détecter une face avant UV sur ce mesh.', 'error');
+			return null;
+		}
+		if (this.adminApp && typeof this.adminApp.applyAutoZoneToField === 'function') {
+			const applied = this.adminApp.applyAutoZoneToField(zone, preferredIdx);
+			if (applied) {
+				await this.syncTabTexture();
+				this.setStatus(
+					'mr-tee-3d-uv-status',
+					`✓ Champ centré sur la face avant 3D (X:${zone.box_left}%, Y:${zone.box_top}%, L:${zone.box_width}%, rot:${zone.box_rotate}°).`,
+					'success'
+				);
+			}
+		}
+		return zone;
 	}
 
 	async applyUvTemplateAs2DBackground() {
@@ -703,18 +738,26 @@ export class AdminPreview3DController {
 			}
 
 			const syncDims = Boolean(document.getElementById('mr_tee_3d_uv_sync_dims')?.checked);
+			const autoZoneChecked = Boolean(document.getElementById('mr_tee_3d_uv_auto_zone')?.checked);
+			const detectedZone = (autoZoneChecked && this.tabViewer && typeof this.tabViewer.detectFrontPrintZone === 'function')
+				? this.tabViewer.detectFrontPrintZone(st.targetMesh)
+				: null;
+
 			if (this.adminApp && typeof this.adminApp.applyUvTemplateToActiveView === 'function') {
 				this.adminApp.applyUvTemplateToActiveView(savedUrl, {
 					realWidth: this.lastUvMeta.suggestedRealW,
 					realHeight: this.lastUvMeta.suggestedRealH,
 					unit: 'cm',
 					syncDims,
+					autoZone: detectedZone,
 				});
 			}
 
+			await this.syncTabTexture();
+			const zoneNote = detectedZone ? ` + 1er champ centré (rot ${detectedZone.box_rotate}°)` : '';
 			this.setStatus(
 				'mr-tee-3d-uv-status',
-				`✓ Carte UV (${this.lastUvMeta.suggestedRealW}×${this.lastUvMeta.suggestedRealH} cm) appliquée comme fond du Studio 2D !`,
+				`✓ Carte UV (${this.lastUvMeta.suggestedRealW}×${this.lastUvMeta.suggestedRealH} cm) appliquée${zoneNote} !`,
 				'success'
 			);
 		} catch (err) {
